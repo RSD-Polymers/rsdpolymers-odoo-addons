@@ -104,38 +104,41 @@
 
                     <button name="action_submit"
                             type="object"
-                            string="Submit to Manager"
+                            string="Submit to Production Co-Ordinator"
                             class="btn-primary"
+                            groups="rsd_quality.group_unloading_request_supervisor,base.group_system"
                             invisible="state not in ('draft','rejected','returned')"/>
 
                     <button name="action_approve"
                             type="object"
                             string="Approve"
                             class="btn-primary"
-                            groups="mrp.group_mrp_manager,base.group_system"
+                            groups="rsd_production.group_production_output_coordinator,base.group_system"
                             invisible="state != 'submitted'"/>
 
                     <button name="action_reject"
                             type="object"
                             string="Reject"
-                            groups="mrp.group_mrp_manager,base.group_system"
+                            groups="base.group_system"
                             invisible="state != 'submitted'"/>
 
                     <button name="action_send_back"
                             type="object"
                             string="Send Back to Production"
                             class="btn-secondary"
-                            groups="mrp.group_mrp_manager,base.group_system"
+                            groups="rsd_production.group_production_output_coordinator,base.group_system"
                             invisible="state not in ('submitted','approved')"/>
 
                     <button name="action_refresh_snapshot"
                             type="object"
                             string="Refresh MO Snapshot"
+                            groups="rsd_quality.group_unloading_request_supervisor,base.group_system"
                             invisible="state not in ('draft','rejected','returned')"/>
 
                     <button name="action_cancel"
                             type="object"
                             string="Cancel"
+                            groups="rsd_quality.group_unloading_request_supervisor,base.group_system"
                             invisible="state not in ('draft','rejected','returned')"/>
 
                     <field name="state"

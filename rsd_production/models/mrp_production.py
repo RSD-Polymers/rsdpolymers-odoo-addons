@@ -440,3 +440,23 @@ class MrpProduction(models.Model):
         if len(issues) == 1:
             return {'type': 'ir.actions.act_window', 'name': _('RM Issue'), 'res_model': 'rm.issue', 'view_mode': 'form', 'res_id': issues.id, 'target': 'current'}
         return {'type': 'ir.actions.act_window', 'name': _('RM Issues'), 'res_model': 'rm.issue', 'view_mode': 'list,form', 'domain': [('mo_id', '=', self.id)], 'target': 'current'}
+    # Request Unloading integration: only expose and permit the request once RM Issue is issued.
+    @api.depends("unloading_request_ids.state", "rm_issue_status", "is_packing_order", "state")
+    @api.depends_context("uid")
+    def _compute_unloading_request_controls(self):
+        super()._compute_unloading_request_controls()
+        for production in self:
+            production.show_request_unloading_button = bool(
+                production.show_request_unloading_button
+                and not production.is_packing_order
+                and production.rm_issue_status == 'issued'
+            )
+
+    def action_create_unloading_request(self):
+        self.ensure_one()
+        if self.is_packing_order:
+            raise UserError(_('Unloading Requests are not required for Packing Instructions.'))
+        if self.rm_issue_status != 'issued':
+            raise UserError(_('Request Unloading is available only after RM Issue has been marked as Issued.'))
+        return super().action_create_unloading_request()
+

@@ -1,7 +1,8 @@
 from odoo import api, models, _
 from odoo.exceptions import UserError
 
-
+import logging
+_logger = logging.getLogger(__name__)
 
 def _assert_output_form_unlocked(env, mo_ids, label):
     mo_ids = list(set(filter(None, mo_ids)))
@@ -47,7 +48,6 @@ def _assert_output_form_unlocked(env, mo_ids, label):
             _('%s are locked by a submitted, approved or produced Output Form.')
             % label
         )
-
 
 
 

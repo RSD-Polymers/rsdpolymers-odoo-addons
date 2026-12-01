@@ -11,9 +11,9 @@
     "depends": ["stock", "sale", "account", "rsd_sales", "mrp", "product", "hr", "web_studio", "rsd_quality"],
     "data": [
         "data/sequence.xml",
-        "views/output_form_views.xml",
         "security/production_request_security.xml",
         "security/ir.model.access.csv",
+        "views/output_form_views.xml",
         "reports/delivery_challan_report.xml",
         "reports/delivery_challan_template.xml",
         "reports/mo_label_report.xml",

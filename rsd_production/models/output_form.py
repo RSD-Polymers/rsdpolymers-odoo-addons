@@ -50,8 +50,8 @@ class ProductionOutputForm(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        if not (self.env.user.has_group('mrp.group_mrp_user') or self.env.user.has_group('mrp.group_mrp_manager') or self.env.user.has_group('base.group_system')):
-            raise AccessError(_('Only Production users can create Output Forms.'))
+        if not (self.env.user.has_group('rsd_quality.group_unloading_request_supervisor') or self.env.user.has_group('base.group_system')):
+            raise AccessError(_('Only Production Supervisors can create Output Forms.'))
         processed_production_ids = set()
         for vals in vals_list:
             mo = self.env['mrp.production'].browse(vals.get('production_id')).exists()
@@ -109,10 +109,17 @@ class ProductionOutputForm(models.Model):
         }
 
     def _check_coordinator(self):
-        if not (self.env.user.has_group('mrp.group_mrp_user') or self.env.user.has_group('base.group_system')):
-            raise AccessError(_('Only Production users can prepare Output Forms.'))
+        if not (self.env.user.has_group('rsd_quality.group_unloading_request_supervisor') or self.env.user.has_group('base.group_system')):
+            raise AccessError(_('Only a Production Supervisor can create, edit, submit or cancel Output Forms.'))
 
     def write(self, vals):
+        supervisor_or_admin = self.env.user.has_group('rsd_quality.group_unloading_request_supervisor') or self.env.user.has_group('base.group_system')
+        workflow_only = {'state', 'approved_by', 'approved_on', 'produced_on', 'submitted_by', 'submitted_on', 'return_reason', 'returned_by', 'returned_on'}
+        coordinator = self.env.user.has_group('rsd_production.group_production_output_coordinator')
+        if not supervisor_or_admin and not coordinator:
+            raise AccessError(_('Only Production Supervisors or Production Co-Ordinators may modify Output Forms.'))
+        if coordinator and not supervisor_or_admin and (vals.keys() - workflow_only):
+            raise AccessError(_('Production Co-Ordinator cannot edit Output Form details.'))
         protected = {
             'production_id', 'lot_id', 'production_date', 'planned_output_qty',
             'actual_output_qty', 'output_uom_id', 'raw_line_ids', 'state',
@@ -144,15 +151,17 @@ class ProductionOutputForm(models.Model):
                         if explained + 1e-6 < raw_line.variance_qty:
                             raise ValidationError(_('Provide quantity-wise reasons covering the additional consumption of %s.') % raw_line.product_id.display_name)
             super(ProductionOutputForm, rec).write({'state': 'submitted', 'submitted_by': self.env.user.id, 'submitted_on': fields.Datetime.now(), 'rejection_reason': False})
-            rec.message_post(body=_('Output Form submitted for Manager approval. Manufacturing Order is now locked.'))
+            rec.message_post(body=_('Output Form submitted to Production Co-Ordinator. Manufacturing Order is now locked.'))
         return True
 
     def action_approve(self):
-        if not (self.env.user.has_group('mrp.group_mrp_manager') or self.env.user.has_group('base.group_system')):
-            raise AccessError(_('Only a Manufacturing Manager or System Administrator can approve Output Forms.'))
+        if not (self.env.user.has_group('rsd_production.group_production_output_coordinator') or self.env.user.has_group('base.group_system')):
+            raise AccessError(_('Only a Production Co-Ordinator or System Administrator can approve Output Forms.'))
         for rec in self:
             if rec.state != 'submitted':
                 raise UserError(_('Only submitted Output Forms can be approved.'))
+            if rec.submitted_by and rec.submitted_by == self.env.user:
+                raise AccessError(_('The user who submitted an Output Form cannot approve the same form.'))
             rec.production_id._check_output_form_eligibility()
             super(ProductionOutputForm, rec).write({'state': 'approved', 'approved_by': self.env.user.id, 'approved_on': fields.Datetime.now()})
             rec.message_post(body=_('Output Form approved. Only an authorised Production Supervisor can now use Produce All.'))
@@ -160,14 +169,14 @@ class ProductionOutputForm(models.Model):
 
     def action_reject(self):
         self.ensure_one()
-        if not (self.env.user.has_group('mrp.group_mrp_manager') or self.env.user.has_group('base.group_system')):
-            raise AccessError(_('Only a Manufacturing Manager or System Administrator can reject Output Forms.'))
+        if not self.env.user.has_group('base.group_system'):
+            raise AccessError(_('Rejection is not part of the Production Co-Ordinator workflow. Only System Administrators can use rejection.'))
         return {'type': 'ir.actions.act_window', 'name': _('Reject Output Form'), 'res_model': 'production.output.form.reject.wizard', 'view_mode': 'form', 'target': 'new', 'context': {'default_output_form_id': self.id}}
 
     def action_send_back(self):
         self.ensure_one()
-        if not (self.env.user.has_group('mrp.group_mrp_manager') or self.env.user.has_group('base.group_system')):
-            raise AccessError(_('Only a Manufacturing Manager or System Administrator can send back an Output Form.'))
+        if not (self.env.user.has_group('rsd_production.group_production_output_coordinator') or self.env.user.has_group('base.group_system')):
+            raise AccessError(_('Only a Production Co-Ordinator or System Administrator can send back an Output Form.'))
         if self.state not in ('submitted', 'approved'):
             raise UserError(_('Only Submitted or Approved Output Forms can be sent back.'))
         if self.production_id.state == 'done':
@@ -295,8 +304,8 @@ class ProductionOutputFormRejectWizard(models.TransientModel):
 
     def action_confirm(self):
         self.ensure_one()
-        if not (self.env.user.has_group('mrp.group_mrp_manager') or self.env.user.has_group('base.group_system')):
-            raise AccessError(_('Only a Manufacturing Manager or System Administrator can reject Output Forms.'))
+        if not self.env.user.has_group('base.group_system'):
+            raise AccessError(_('Rejection is not part of the Production Co-Ordinator workflow. Only System Administrators can use rejection.'))
         if not (self.reason or '').strip():
             raise ValidationError(_('A rejection reason is required.'))
         form = self.output_form_id
@@ -306,7 +315,7 @@ class ProductionOutputFormRejectWizard(models.TransientModel):
             'state': 'rejected', 'rejection_reason': self.reason,
             'submitted_by': False, 'submitted_on': False,
         })
-        form.message_post(body=_('Rejected. Reason: %s. Lock released for Coordinator corrections.') % self.reason)
+        form.message_post(body=_('Rejected. Reason: %s. Lock released for Production Supervisor corrections.') % self.reason)
         return {'type': 'ir.actions.act_window', 'res_model': 'production.output.form', 'view_mode': 'form', 'res_id': form.id, 'target': 'current'}
 
 
@@ -319,8 +328,8 @@ class ProductionOutputFormReturnWizard(models.TransientModel):
 
     def action_confirm(self):
         self.ensure_one()
-        if not (self.env.user.has_group('mrp.group_mrp_manager') or self.env.user.has_group('base.group_system')):
-            raise AccessError(_('Only a Manufacturing Manager or System Administrator can send back an Output Form.'))
+        if not (self.env.user.has_group('rsd_production.group_production_output_coordinator') or self.env.user.has_group('base.group_system')):
+            raise AccessError(_('Only a Production Co-Ordinator or System Administrator can send back an Output Form.'))
         reason = (self.reason or '').strip()
         if not reason:
             raise ValidationError(_('A reason is required when sending an Output Form back.'))
