@@ -36,19 +36,40 @@ class MrpProduction(models.Model):
                 is_allowed and not active and production.state not in ("draft", "cancel", "done")
             )
 
-    @api.depends("qc_quality_check_ids", "qc_quality_check_ids.quality_request_status", "unloading_request_ids.state")
+    @api.depends(
+        "qc_quality_check_ids",
+        "qc_quality_check_ids.quality_request_status",
+        "unloading_request_ids.state",
+    )
     @api.depends_context("uid")
     def _compute_quality_request_controls(self):
         is_production_user = self.env.user.has_group("mrp.group_mrp_user")
+
         for production in self:
-            accepted = production.is_packing_order or any(req.state == "accepted" for req in production.unloading_request_ids)
+            accepted = production.is_packing_order or any(
+                req.state == "accepted"
+                for req in production.unloading_request_ids
+            )
+
             checks = production.sudo().qc_quality_check_ids
-            pending_request = checks.filtered(lambda check: check.quality_request_status != "requested")
+
+            pending_request = checks.filtered(
+                lambda check: check.quality_request_status != "requested"
+            )
+
+            approved_output_form = self.env[
+                                       "production.output.form"
+                                   ].sudo().search_count([
+                ("production_id", "=", production.id),
+                ("state", "=", "approved"),
+            ]) > 0
+
             production.show_request_quality_button = bool(
                 is_production_user
                 and accepted
                 and checks
                 and pending_request
+                and not approved_output_form
                 and production.state not in ("draft", "cancel", "done")
             )
 

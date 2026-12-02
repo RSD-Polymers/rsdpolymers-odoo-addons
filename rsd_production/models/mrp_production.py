@@ -72,6 +72,78 @@ class MrpProduction(models.Model):
         compute="_compute_output_form_count",
     )
 
+    # Production Start/End tracking (controlled by the existing Production Supervisor group).
+    production_tracking_state = fields.Selection([
+        ('not_started', 'Not Started'), ('in_progress', 'In Progress'), ('completed', 'Completed'),
+    ], string='Production Tracking Status', default='not_started', readonly=True, copy=False, tracking=True)
+    production_started_on = fields.Datetime(string='Production Started On', readonly=True, copy=False, tracking=True)
+    production_started_by = fields.Many2one('res.users', string='Production Started By', readonly=True, copy=False, tracking=True)
+    production_ended_on = fields.Datetime(string='Production Ended On', readonly=True, copy=False, tracking=True)
+    production_ended_by = fields.Many2one('res.users', string='Production Ended By', readonly=True, copy=False, tracking=True)
+    production_duration_hours = fields.Float(string='Production Duration (Hours)', compute='_compute_production_duration', readonly=True)
+
+    @api.depends('production_started_on', 'production_ended_on')
+    def _compute_production_duration(self):
+        for mo in self:
+            if mo.production_started_on and mo.production_ended_on:
+                mo.production_duration_hours = max((mo.production_ended_on - mo.production_started_on).total_seconds() / 3600.0, 0.0)
+            else:
+                mo.production_duration_hours = 0.0
+
+    def write(self, vals):
+        tracking_fields = {'production_tracking_state', 'production_started_on', 'production_started_by', 'production_ended_on', 'production_ended_by'}
+        if tracking_fields.intersection(vals):
+            raise UserError(_('Production tracking fields can only be changed using Start/End Production actions.'))
+        return super().write(vals)
+
+    def _write_production_tracking_values(self, values):
+        # Internal action helper: direct SQL avoids exposing a context flag that
+        # could be supplied by an RPC caller to bypass the write() guard.
+        self.ensure_one()
+        allowed = {'production_tracking_state', 'production_started_on', 'production_started_by', 'production_ended_on', 'production_ended_by'}
+        if not values or not set(values).issubset(allowed):
+            raise UserError(_('Invalid production tracking update.'))
+        columns = list(values)
+        assignments = ', '.join('"%s" = %%s' % col for col in columns)
+        params = [values[col] for col in columns] + [self.id]
+        self.env.cr.execute('UPDATE mrp_production SET %s WHERE id = %%s' % assignments, params)
+        self.invalidate_recordset(columns)
+
+    def _check_production_tracking_authority(self):
+        if not (self.env.user.has_group('rsd_quality.group_unloading_request_supervisor') or self.env.user.has_group('base.group_system')):
+            from odoo.exceptions import AccessError
+            raise AccessError(_('Only a Production Supervisor or System Administrator can start or end production.'))
+
+    def action_start_production_tracking(self):
+        self.ensure_one(); self._check_production_tracking_authority()
+        self.env.cr.execute('SELECT id FROM mrp_production WHERE id = %s FOR UPDATE', (self.id,))
+        self.invalidate_recordset(['production_tracking_state', 'production_started_on', 'production_ended_on'])
+        if self.is_packing_order:
+            raise UserError(_('Production tracking is not required for Packing Instructions.'))
+        if self.state not in ('confirmed', 'progress', 'to_close'):
+            raise UserError(_('Only an active Manufacturing Order can be started.'))
+        if self.production_tracking_state != 'not_started':
+            raise UserError(_('Production tracking has already been started or completed.'))
+        self._write_production_tracking_values({
+            'production_tracking_state': 'in_progress', 'production_started_on': fields.Datetime.now(),
+            'production_started_by': self.env.user.id,
+        })
+        self.message_post(body=_('Production tracking started by %s.') % self.env.user.display_name)
+        return True
+
+    def action_end_production_tracking(self):
+        self.ensure_one(); self._check_production_tracking_authority()
+        self.env.cr.execute('SELECT id FROM mrp_production WHERE id = %s FOR UPDATE', (self.id,))
+        self.invalidate_recordset(['production_tracking_state', 'production_started_on', 'production_ended_on'])
+        if self.production_tracking_state != 'in_progress' or not self.production_started_on:
+            raise UserError(_('Production must be started before it can be ended.'))
+        self._write_production_tracking_values({
+            'production_tracking_state': 'completed', 'production_ended_on': fields.Datetime.now(),
+            'production_ended_by': self.env.user.id,
+        })
+        self.message_post(body=_('Production tracking ended by %s.') % self.env.user.display_name)
+        return True
+
     @api.constrains('production_request_line_id', 'product_id', 'product_qty', 'product_uom_id')
     def _check_production_request_link(self):
         for mo in self:
@@ -238,8 +310,12 @@ class MrpProduction(models.Model):
     # RM ISSUE REQUEST (Production → Store)
     # -----------------------------------------------------
 
-
-    @api.depends('state', 'qc_batch_eligible')
+    @api.depends(
+        'state',
+        'qc_batch_eligible',
+        'qc_quality_check_ids',
+        'qc_quality_check_ids.quality_request_status',
+    )
     @api.depends_context('uid')
     def _compute_output_form_button_visibility(self):
         is_admin = self.env.user.has_group('base.group_system')
@@ -248,11 +324,20 @@ class MrpProduction(models.Model):
                 ('production_id', '=', mo.id), ('state', '!=', 'cancelled'),
             ])
             valid_state = mo.state in ('confirmed', 'progress', 'to_close')
+            checks = mo.sudo().qc_quality_check_ids
+
+            # If no Quality Checks exist, QC request is not applicable.
+            # If checks exist, all of them must be requested.
+            quality_requested = (
+                    not checks
+                    or all(
+                check.quality_request_status == 'requested'
+                for check in checks
+            )
+            )
             mo.show_create_output_form_button = bool(
-                not mo.is_packing_order
-                and valid_state
-                and not active_form
-                and (is_admin or mo.qc_batch_eligible)
+                not mo.is_packing_order and valid_state and not active_form
+                and quality_requested and (is_admin or mo.qc_batch_eligible)
             )
 
     def _compute_output_form_count(self):
@@ -284,6 +369,15 @@ class MrpProduction(models.Model):
             raise UserError(_('Output Forms are not required for Packing Instructions.'))
         if self.state not in ('confirmed', 'progress', 'to_close'):
             raise UserError(_('Only confirmed, in-progress or To Close Manufacturing Orders can have an Output Form.'))
+        checks = self.sudo().qc_quality_check_ids
+        if checks and any(
+                check.quality_request_status != 'requested'
+                for check in checks
+        ):
+            raise UserError(_(
+                'Output Form creation is allowed only after all existing '
+                'Quality Checks for this Manufacturing Order have been requested.'
+            ))
         if not getattr(self, 'qc_batch_eligible', False):
             raise UserError(_('This Manufacturing Order has not passed all required QC gates (Unloading, Performance Test and Internal COA).'))
         return True
@@ -440,7 +534,8 @@ class MrpProduction(models.Model):
         if len(issues) == 1:
             return {'type': 'ir.actions.act_window', 'name': _('RM Issue'), 'res_model': 'rm.issue', 'view_mode': 'form', 'res_id': issues.id, 'target': 'current'}
         return {'type': 'ir.actions.act_window', 'name': _('RM Issues'), 'res_model': 'rm.issue', 'view_mode': 'list,form', 'domain': [('mo_id', '=', self.id)], 'target': 'current'}
-    # Request Unloading integration: only expose and permit the request once RM Issue is issued.
+
+    # Request Unloading is available only after RM Issue has been marked Issued.
     @api.depends("unloading_request_ids.state", "rm_issue_status", "is_packing_order", "state")
     @api.depends_context("uid")
     def _compute_unloading_request_controls(self):
@@ -459,4 +554,3 @@ class MrpProduction(models.Model):
         if self.rm_issue_status != 'issued':
             raise UserError(_('Request Unloading is available only after RM Issue has been marked as Issued.'))
         return super().action_create_unloading_request()
-

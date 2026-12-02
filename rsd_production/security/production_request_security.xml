@@ -4,6 +4,6 @@
     </record>
     <record id="group_production_output_coordinator" model="res.groups">
         <field name="name">Production Co-Ordinator</field>
-        <field name="comment">Can approve or send Output Forms back to Production Supervisor. Cannot create or edit Output Forms.</field>
+        <field name="comment">Can approve or send Output Forms back to Production Supervisor. Cannot create or edit Output Form details.</field>
     </record>
 </odoo>

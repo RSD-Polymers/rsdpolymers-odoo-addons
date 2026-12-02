@@ -14,6 +14,22 @@
             </xpath>
 
             <xpath expr="//field[@name='state']" position="after">
+                <field name="production_tracking_state" widget="statusbar" statusbar_visible="not_started,in_progress,completed" invisible="is_packing_order"/>
+            </xpath>
+            <xpath expr="//sheet" position="inside">
+                <group string="Production Time Tracking" invisible="is_packing_order">
+                    <group>
+                        <field name="production_started_on" readonly="1"/>
+                        <field name="production_started_by" readonly="1"/>
+                    </group>
+                    <group>
+                        <field name="production_ended_on" readonly="1"/>
+                        <field name="production_ended_by" readonly="1"/>
+                        <field name="production_duration_hours" readonly="1"/>
+                    </group>
+                </group>
+            </xpath>
+            <xpath expr="//field[@name='state']" position="after">
                 <field name="rm_issue_status"
                        widget="statusbar"
                        statusbar_visible="not_requested,requested,issued"
@@ -70,6 +86,8 @@
 
             </xpath>
             <xpath expr="//header" position="inside">
+                <button name="action_start_production_tracking" type="object" string="Start Production" class="btn-primary" groups="rsd_quality.group_unloading_request_supervisor,base.group_system" invisible="is_packing_order or production_tracking_state != 'not_started' or state not in ('confirmed','progress','to_close')"/>
+                <button name="action_end_production_tracking" type="object" string="End Production" class="btn-secondary" groups="rsd_quality.group_unloading_request_supervisor,base.group_system" invisible="is_packing_order or production_tracking_state != 'in_progress'"/>
 
                 <button name="%(rsd_production.action_mo_finished_label)d"
                         type="action"

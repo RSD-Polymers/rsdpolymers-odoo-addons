@@ -124,7 +124,7 @@
 
                     <button name="action_send_back"
                             type="object"
-                            string="Send Back to Production"
+                            string="Send Back to Production Supervisor"
                             class="btn-secondary"
                             groups="rsd_production.group_production_output_coordinator,base.group_system"
                             invisible="state not in ('submitted','approved')"/>
