@@ -49,3 +49,5 @@ access_app_parameter_sm,application parameter requester read,model_rsd_quality_a
 access_app_parameter_manager,application parameter manager,model_rsd_quality_application_parameter,rnd_workflow.group_rnd_owner,1,1,1,1
 access_inhibition_sm,inhibition master requester read,model_rsd_quality_inhibition_test,rnd_workflow.group_rnd_sm,1,0,0,0
 access_inhibition_manager,inhibition master manager,model_rsd_quality_inhibition_test,rnd_workflow.group_rnd_owner,1,1,1,1
+access_experiment_access_settings_owner,experiment access settings owner,model_rsd_quality_experiment_access_settings,rnd_workflow.group_rnd_owner,1,1,1,0
+access_experiment_access_settings_admin,experiment access settings admin,model_rsd_quality_experiment_access_settings,base.group_system,1,1,1,1

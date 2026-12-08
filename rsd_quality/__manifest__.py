@@ -1,7 +1,7 @@
 {
     'name': 'RSD Quality Customizations',
     'icon': '/rsd_quality/static/description/icon.png',
-    'version': '18.0.1.4.5',
+    'version': '18.0.1.4.6',
     'category': 'Quality/Quality',
     'summary': 'Production unloading requests, Performance Testing and Internal COA',
     'description': """
@@ -27,6 +27,7 @@
         'views/testing_views.xml',
         'data/application_test_data.xml',
         'views/application_request_views.xml',
+        'views/experiment_access_views.xml',
         'views/application_request_menu.xml',
         'views/mrp_production_unloading_views.xml',
         'views/qc_workflow_views.xml',

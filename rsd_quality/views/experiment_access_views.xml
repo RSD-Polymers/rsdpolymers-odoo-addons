@@ -1,0 +1,77 @@
+<odoo>
+    <!-- One global settings record; opened by the Configuration menu. -->
+    <record id="experiment_access_settings_singleton" model="rsd.quality.experiment.access.settings">
+        <field name="name">Global Experiment Access</field>
+    </record>
+
+    <record id="experiment_access_settings_form" model="ir.ui.view">
+        <field name="name">rsd.quality.experiment.access.settings.form</field>
+        <field name="model">rsd.quality.experiment.access.settings</field>
+        <field name="arch" type="xml">
+            <form string="Experiment Access Settings">
+                <sheet>
+                    <div class="oe_title">
+                        <h1>Experiment Access Settings</h1>
+                    </div>
+                    <group>
+                        <field name="download_user_ids"
+                               widget="many2many_tags"
+                               options="{'no_create': True, 'no_create_edit': True}"/>
+                    </group>
+                    <div class="text-muted">
+                        This setting applies globally to all R&amp;D Application Experiments.
+                        Only selected internal users and System Administrators can download
+                        Experiment attachments. SnM can read submitted and approved Experiment
+                        details only; returned-for-rework Experiments are hidden until resubmission.
+                    </div>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="experiment_access_settings_action" model="ir.actions.act_window">
+        <field name="name">Experiment Access Settings</field>
+        <field name="res_model">rsd.quality.experiment.access.settings</field>
+        <field name="view_mode">form</field>
+        <field name="view_id" ref="experiment_access_settings_form"/>
+        <field name="res_id" ref="experiment_access_settings_singleton"/>
+        <field name="target">current</field>
+    </record>
+
+    <menuitem id="menu_experiment_access_settings"
+              name="Experiment Access Settings"
+              parent="rnd_workflow.menu_rnd_configuration"
+              action="experiment_access_settings_action"
+              sequence="30"
+              groups="rnd_workflow.group_rnd_owner,base.group_system"/>
+
+    <!-- Keep internal review information out of the SnM Experiment form. -->
+    <record id="application_experiment_form_snm_restrictions" model="ir.ui.view">
+        <field name="name">application.experiment.form.snm.restrictions</field>
+        <field name="model">rsd.quality.application.experiment</field>
+        <field name="inherit_id" ref="application_experiment_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='reviewer_id']" position="attributes">
+                <attribute name="groups">rsd_quality.group_application_experiment_user,rsd_quality.group_application_experiment_reviewer,rnd_workflow.group_rnd_owner,base.group_system</attribute>
+            </xpath>
+            <xpath expr="//field[@name='reviewed_on']" position="attributes">
+                <attribute name="groups">rsd_quality.group_application_experiment_user,rsd_quality.group_application_experiment_reviewer,rnd_workflow.group_rnd_owner,base.group_system</attribute>
+            </xpath>
+            <xpath expr="//field[@name='sendback_count']" position="attributes">
+                <attribute name="groups">rsd_quality.group_application_experiment_user,rsd_quality.group_application_experiment_reviewer,rnd_workflow.group_rnd_owner,base.group_system</attribute>
+            </xpath>
+            <xpath expr="//field[@name='work_duration_hours']" position="attributes">
+                <attribute name="groups">rsd_quality.group_application_experiment_user,rsd_quality.group_application_experiment_reviewer,rnd_workflow.group_rnd_owner,base.group_system</attribute>
+            </xpath>
+            <xpath expr="//field[@name='reviewer_feedback']" position="attributes">
+                <attribute name="groups">rsd_quality.group_application_experiment_user,rsd_quality.group_application_experiment_reviewer,rnd_workflow.group_rnd_owner,base.group_system</attribute>
+            </xpath>
+            <xpath expr="//field[@name='work_intervals']" position="attributes">
+                <attribute name="groups">rsd_quality.group_application_experiment_user,rsd_quality.group_application_experiment_reviewer,rnd_workflow.group_rnd_owner,base.group_system</attribute>
+            </xpath>
+            <xpath expr="//chatter" position="attributes">
+                <attribute name="groups">!rnd_workflow.group_rnd_sm</attribute>
+            </xpath>
+        </field>
+    </record>
+</odoo>

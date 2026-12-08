@@ -290,15 +290,66 @@ class RSDApplicationExperiment(models.Model):
         'res.users',
         string='Experiment Reviewer',
         tracking=True,
+        groups=(
+            'rsd_quality.group_application_experiment_user,'
+            'rsd_quality.group_application_experiment_reviewer,'
+            'rnd_workflow.group_rnd_owner,'
+            'base.group_system'
+        ),
     )
     state=fields.Selection([('assigned','Assigned'),('in_progress','In Progress'),('submitted','Submitted for Review'),('returned','Returned for Rework'),('approved','Approved')],default='assigned',tracking=True)
-    start_date=fields.Datetime(readonly=True,tracking=True); submitted_on=fields.Datetime(readonly=True,tracking=True); reviewed_on=fields.Datetime(readonly=True,tracking=True)
+    start_date=fields.Datetime(readonly=True,tracking=True); submitted_on=fields.Datetime(readonly=True,tracking=True)
+    reviewed_on = fields.Datetime(
+        readonly=True,
+        tracking=True,
+        groups=(
+            'rsd_quality.group_application_experiment_user,'
+            'rsd_quality.group_application_experiment_reviewer,'
+            'rnd_workflow.group_rnd_owner,'
+            'base.group_system'
+        ),
+    )
     description=fields.Text(string='Test Report / Results',tracking=True)
     attachment_ids=fields.Many2many('ir.attachment',string='Report Attachments')
-    reviewer_feedback=fields.Text(readonly=True,tracking=True)
-    sendback_count=fields.Integer(default=0,readonly=True)
-    work_intervals=fields.One2many('rsd.quality.application.experiment.interval','experiment_id')
-    work_duration_hours=fields.Float(compute='_compute_duration')
+    reviewer_feedback = fields.Text(
+        readonly=True,
+        tracking=True,
+        groups=(
+            'rsd_quality.group_application_experiment_user,'
+            'rsd_quality.group_application_experiment_reviewer,'
+            'rnd_workflow.group_rnd_owner,'
+            'base.group_system'
+        ),
+    )
+    sendback_count = fields.Integer(
+        default=0,
+        readonly=True,
+        groups=(
+            'rsd_quality.group_application_experiment_user,'
+            'rsd_quality.group_application_experiment_reviewer,'
+            'rnd_workflow.group_rnd_owner,'
+            'base.group_system'
+        ),
+    )
+    work_intervals = fields.One2many(
+        'rsd.quality.application.experiment.interval',
+        'experiment_id',
+        groups=(
+            'rsd_quality.group_application_experiment_user,'
+            'rsd_quality.group_application_experiment_reviewer,'
+            'rnd_workflow.group_rnd_owner,'
+            'base.group_system'
+        ),
+    )
+    work_duration_hours = fields.Float(
+        compute='_compute_duration',
+        groups=(
+            'rsd_quality.group_application_experiment_user,'
+            'rsd_quality.group_application_experiment_reviewer,'
+            'rnd_workflow.group_rnd_owner,'
+            'base.group_system'
+        ),
+    )
     company_id=fields.Many2one('res.company',related='request_id.company_id',store=True)
     _sql_constraints=[('request_experiment_unique','unique(request_id)','Only one Experiment is permitted per Sample Request.')]
     @api.depends('request_id.name')
