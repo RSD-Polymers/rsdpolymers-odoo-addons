@@ -1,5 +1,5 @@
 <odoo>
-    <menuitem id="menu_rnd_root" name="R&amp;D Workflow" sequence="35"
+    <menuitem id="menu_rnd_root" name="R&amp;D" sequence="35"
               web_icon="rnd_workflow,static/description/icon.png"/>
 
     <menuitem id="menu_rnd_requirement" name="R&amp;D Requirements"
