@@ -1,3 +1,4 @@
+
 from odoo import models
 
 
@@ -11,9 +12,10 @@ class IrBinary(models.AbstractModel):
         filename=None,
         filename_field='name',
         mimetype=None,
+        default_mimetype='application/octet-stream',
     ):
-        # Check before Odoo creates a binary stream. The custom check evaluates
-        # the logged-in user even if the record was fetched with sudo().
+        # Apply R&D experiment attachment security before
+        # Odoo creates the binary stream.
         if record and record._name == 'ir.attachment' and record.id:
             record._check_rnd_experiment_attachment_access()
 
@@ -23,4 +25,5 @@ class IrBinary(models.AbstractModel):
             filename=filename,
             filename_field=filename_field,
             mimetype=mimetype,
+            default_mimetype=default_mimetype,
         )
