@@ -32,9 +32,11 @@
             <xpath expr="//field[@name='state']" position="after">
                 <field name="rm_issue_status"
                        widget="statusbar"
-                       statusbar_visible="not_requested,requested,issued"
+                       readonly="1"
+                       statusbar_visible="not_requested,requested,issued,not_required"
                        invisible="is_packing_order"/>
                 <field name="rm_issue_not_required" invisible="1"/>
+                <field name="rm_issue_requirement" readonly="1" invisible="is_packing_order"/>
             </xpath>
             <xpath expr="//button[@name='check_quality']" position="attributes">
                 <attribute name="invisible">1</attribute>
@@ -86,8 +88,8 @@
 
             </xpath>
             <xpath expr="//header" position="inside">
-                <button name="action_start_production_tracking" type="object" string="Start Production" class="btn-primary" groups="rsd_quality.group_unloading_request_supervisor,base.group_system" invisible="is_packing_order or production_tracking_state != 'not_started' or state not in ('confirmed','progress','to_close')"/>
-                <button name="action_end_production_tracking" type="object" string="End Production" class="btn-secondary" groups="rsd_quality.group_unloading_request_supervisor,base.group_system" invisible="is_packing_order or production_tracking_state != 'in_progress'"/>
+                <button name="action_start_production_tracking" type="object" string="Start Production" class="btn-primary" groups="rsd_quality.group_unloading_request_supervisor,base.group_system" invisible="is_packing_order or production_tracking_state != 'not_started' or state not in ('confirmed','progress','to_close') or (rm_issue_status != 'issued' and not rm_issue_not_required and (rm_issue_requirement == 'pending' or rm_issue_requirement == 'required'))"/>
+                <button name="action_end_production_tracking" type="object" string="End Production" class="btn-secondary" groups="rsd_quality.group_unloading_request_supervisor,base.group_system" invisible="1"/>
 
                 <button name="%(rsd_production.action_mo_finished_label)d"
                         type="action"
@@ -95,6 +97,12 @@
                         class="oe_highlight"
                         invisible="not is_packing_order"/>
 
+                <button name="action_open_rm_issue_decision"
+                        string="Set RM Issue Requirement"
+                        type="object"
+                        class="btn-primary"
+                        groups="mrp.group_mrp_user,rsd_quality.group_unloading_request_supervisor,base.group_system"
+                        invisible="is_packing_order or state not in ('confirmed','progress','to_close') or rm_issue_requirement != 'pending'"/>
                 <button name="action_request_rm_issue"
                         string="RM Issue Request"
                         type="object"

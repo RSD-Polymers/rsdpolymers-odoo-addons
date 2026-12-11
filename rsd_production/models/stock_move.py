@@ -12,7 +12,9 @@ def _assert_output_form_unlocked(env, mo_ids, label):
     forms = env['production.output.form'].sudo().search([
         ('production_id', 'in', mo_ids),
         ('production_id.is_packing_order', '=', False),
-        ('state', 'in', ['submitted', 'approved', 'produced']),
+        # A draft Output Form locks the MO component structure immediately.
+        # Rejected/returned/cancelled forms release the lock through the workflow.
+        ('state', 'in', ['draft', 'submitted', 'approved', 'produced']),
     ])
     if not forms:
         return
@@ -45,7 +47,7 @@ def _assert_output_form_unlocked(env, mo_ids, label):
         and is_supervisor
     ):
         raise UserError(
-            _('%s are locked by a submitted, approved or produced Output Form.')
+            _('%s are locked because an Output Form has been created. Only the authorised Produce All workflow may update them after approval.')
             % label
         )
 
@@ -105,25 +107,68 @@ class QualityCheck(models.Model):
     _inherit = 'quality.check'
 
     def _check_output_qc_lock(self, production_ids=None):
-        self._check_output_form_lock((production_ids or self.mapped('production_id').ids), _('Quality Checks'))
+        mo_ids = (
+            production_ids
+            if production_ids is not None
+            else self.mapped('production_id').ids
+        )
 
-    def _check_output_form_lock(self, mo_ids, label):
+        if not mo_ids:
+            return
+
         forms = self.env['production.output.form'].sudo().search([
-            ('production_id', 'in', mo_ids), ('state', 'in', ['submitted', 'approved', 'produced'])
+            ('production_id', 'in', mo_ids),
+            ('state', 'in', ['submitted', 'approved', 'produced']),
         ])
+
         if forms:
-            raise UserError(_('%s are locked by the submitted, approved or produced Output Form.') % label)
+            raise UserError(
+                _('Quality Checks are locked by the submitted, approved or produced Output Form.')
+            )
 
     @api.model_create_multi
     def create(self, vals_list):
-        self._check_output_qc_lock([v.get('production_id') for v in vals_list if v.get('production_id')])
+        self._check_output_qc_lock([
+            vals.get('production_id')
+            for vals in vals_list
+            if vals.get('production_id')
+        ])
         return super().create(vals_list)
 
     def write(self, vals):
-        self._check_output_qc_lock()
+        # Permit the standard QC Pass/Fail workflow to save its results.
+        # This context is set only while executing do_pass/do_fail.
+        if not self.env.context.get('_allow_output_form_qc_result'):
+            allowed_fields = {
+                'quality_request_status',
+                'quality_requested_by',
+                'quality_requested_on',
+            }
+
+            if not set(vals).issubset(allowed_fields):
+                self._check_output_qc_lock()
+
         if vals.get('production_id'):
             self._check_output_qc_lock([vals['production_id']])
+
         return super().write(vals)
+
+    def do_pass(self):
+        return super(
+            QualityCheck,
+            self.with_context(_allow_output_form_qc_result=True)
+        ).do_pass()
+
+    def do_fail(self):
+        return super(
+            QualityCheck,
+            self.with_context(_allow_output_form_qc_result=True)
+        ).do_fail()
+
+    def unlink(self):
+        self._check_output_qc_lock()
+        return super().unlink()
+
 
     def unlink(self):
         self._check_output_qc_lock()

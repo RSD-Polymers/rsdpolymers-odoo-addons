@@ -1,5 +1,5 @@
 from odoo import models, fields, api, _
-from odoo.exceptions import UserError
+from odoo.exceptions import UserError, AccessError
 import logging
 
 _logger = logging.getLogger(__name__)
@@ -10,7 +10,7 @@ class MrpProduction(models.Model):
     tare_weight = fields.Float("Tare Weight (KG)")
     output_form_completion_in_progress = fields.Boolean(
         string="Output Form Completion In Progress", default=False, copy=False,
-        help="Internal transaction flag used only while standard Produce All is executing.",
+        help="Internal flag used only while an authorised standard MRP workflow action executes on a locked MO.",
     )
 
     packed_by = fields.Many2one(
@@ -28,13 +28,19 @@ class MrpProduction(models.Model):
     rm_issue_status = fields.Selection([
         ('not_requested', 'Not Requested'),
         ('requested', 'Waiting RM Issue'),
-        ('issued', 'RM Issued')
+        ('issued', 'RM Issued'),
+        ('not_required', 'RM Issue Not Required'),
     ], default='not_requested', tracking=True)
 
     show_request_rm_button = fields.Boolean(
         compute="_compute_show_request_rm_button"
     )
 
+    rm_issue_requirement = fields.Selection([
+        ('pending', 'Decision Pending'),
+        ('required', 'RM Issue Required'),
+        ('not_required', 'RM Issue Not Required'),
+    ], string='Raw Material Issue Requirement', default='pending', required=True, copy=False, tracking=True)
     rm_issue_not_required = fields.Boolean(compute="_compute_rm_issue_not_required")
 
     show_rm_issue_smart_button = fields.Boolean(
@@ -82,6 +88,77 @@ class MrpProduction(models.Model):
     production_ended_by = fields.Many2one('res.users', string='Production Ended By', readonly=True, copy=False, tracking=True)
     production_duration_hours = fields.Float(string='Production Duration (Hours)', compute='_compute_production_duration', readonly=True)
 
+    def action_confirm(self):
+        result = super().action_confirm()
+        # Prompt immediately after confirming a single MO. Multi-record confirmation
+        # remains supported; each MO exposes the same decision action.
+        for mo in self.filtered(lambda record: not record.is_packing_order):
+            if mo._is_unpack_only_components() and mo.rm_issue_requirement == 'pending':
+                mo._apply_rm_issue_requirement('not_required')
+        if len(self) == 1:
+            mo = self
+            if not mo.is_packing_order and not mo.rm_issue_not_required and mo.rm_issue_requirement == 'pending':
+                return mo.action_open_rm_issue_decision()
+        return result
+
+    def action_open_rm_issue_decision(self):
+        self.ensure_one()
+        if self.is_packing_order:
+            raise UserError(_('Raw Material Issue decisions are not required for Packing Instructions.'))
+        if self.state not in ('confirmed', 'progress', 'to_close'):
+            raise UserError(_('Confirm the Manufacturing Order before setting the RM Issue requirement.'))
+        if self.rm_issue_requirement != 'pending':
+            raise UserError(_('The Raw Material Issue requirement has already been decided.'))
+        return {
+            'type': 'ir.actions.act_window',
+            'name': _('Raw Material Issue Requirement'),
+            'res_model': 'mrp.production.rm.issue.decision.wizard',
+            'view_mode': 'form',
+            'target': 'new',
+            'context': {'default_production_id': self.id},
+        }
+
+    def _write_rm_issue_status(self, status):
+        self.ensure_one()
+        allowed = {'not_requested', 'requested', 'issued', 'not_required'}
+        if status not in allowed:
+            raise UserError(_('Invalid RM Issue status.'))
+        self.env.cr.execute(
+            'UPDATE mrp_production SET rm_issue_status = %s WHERE id = %s',
+            (status, self.id),
+        )
+        self.invalidate_recordset(['rm_issue_status'])
+        return True
+
+    def _apply_rm_issue_requirement(self, decision):
+        self.ensure_one()
+        if decision not in ('required', 'not_required'):
+            raise UserError(_('Select whether Raw Material Issue is required.'))
+        if self.state not in ('confirmed', 'progress', 'to_close'):
+            raise UserError(_('Only an active Manufacturing Order can have this decision.'))
+        if self.rm_issue_requirement != 'pending':
+            raise UserError(_('The Raw Material Issue requirement has already been decided.'))
+        active_issue = self.env['rm.issue'].sudo().search([
+            ('mo_id', '=', self.id), ('state', '!=', 'cancelled'),
+        ], order='id desc', limit=1)
+        if decision == 'not_required' and active_issue:
+            raise UserError(_('An active RM Issue already exists. Complete or cancel it before selecting Not Required.'))
+        if decision == 'not_required':
+            status = 'not_required'
+        elif active_issue and active_issue.state == 'issued':
+            status = 'issued'
+        elif active_issue and active_issue.state == 'requested':
+            status = 'requested'
+        else:
+            status = 'not_requested'
+        self.env.cr.execute(
+            'UPDATE mrp_production SET rm_issue_requirement = %s, rm_issue_status = %s WHERE id = %s',
+            (decision, status, self.id),
+        )
+        self.invalidate_recordset(['rm_issue_requirement', 'rm_issue_status', 'rm_issue_not_required'])
+        self.message_post(body=_('Raw Material Issue requirement set to: %s.') % dict(self._fields['rm_issue_requirement'].selection).get(decision))
+        return True
+
     @api.depends('production_started_on', 'production_ended_on')
     def _compute_production_duration(self):
         for mo in self:
@@ -89,12 +166,6 @@ class MrpProduction(models.Model):
                 mo.production_duration_hours = max((mo.production_ended_on - mo.production_started_on).total_seconds() / 3600.0, 0.0)
             else:
                 mo.production_duration_hours = 0.0
-
-    def write(self, vals):
-        tracking_fields = {'production_tracking_state', 'production_started_on', 'production_started_by', 'production_ended_on', 'production_ended_by'}
-        if tracking_fields.intersection(vals):
-            raise UserError(_('Production tracking fields can only be changed using Start/End Production actions.'))
-        return super().write(vals)
 
     def _write_production_tracking_values(self, values):
         # Internal action helper: direct SQL avoids exposing a context flag that
@@ -114,6 +185,30 @@ class MrpProduction(models.Model):
             from odoo.exceptions import AccessError
             raise AccessError(_('Only a Production Supervisor or System Administrator can start or end production.'))
 
+    def action_start(self):
+        for mo in self:
+            if mo.state in ('confirmed', 'progress', 'to_close'):
+                if mo.rm_issue_status != 'issued' and not mo.rm_issue_not_required:
+                    if mo.rm_issue_requirement == 'pending':
+                        raise UserError(_('Decide whether Raw Material Issue is required before starting the Manufacturing Order.'))
+                    if mo.rm_issue_requirement == 'required':
+                        raise UserError(_('Raw Material Issue must be issued before starting the Manufacturing Order.'))
+
+        # Creating an Output Form locks manual MO edits, but the standard Start
+        # Production action remains available if the form was created while the
+        # MO was still Confirmed. Scope the internal bypass to this action only.
+        locked_mos = self.filtered(lambda mo: self.env['production.output.form'].sudo().search_count([
+            ('production_id', '=', mo.id),
+            ('state', 'in', ('draft', 'submitted', 'approved', 'produced')),
+        ]))
+        for mo in locked_mos:
+            super(MrpProduction, mo).write({'output_form_completion_in_progress': True})
+        try:
+            return super().action_start()
+        finally:
+            for mo in locked_mos.filtered(lambda item: item.output_form_completion_in_progress):
+                super(MrpProduction, mo).write({'output_form_completion_in_progress': False})
+
     def action_start_production_tracking(self):
         self.ensure_one(); self._check_production_tracking_authority()
         self.env.cr.execute('SELECT id FROM mrp_production WHERE id = %s FOR UPDATE', (self.id,))
@@ -122,6 +217,11 @@ class MrpProduction(models.Model):
             raise UserError(_('Production tracking is not required for Packing Instructions.'))
         if self.state not in ('confirmed', 'progress', 'to_close'):
             raise UserError(_('Only an active Manufacturing Order can be started.'))
+        if self.rm_issue_status != 'issued' and not self.rm_issue_not_required:
+            if self.rm_issue_requirement == 'pending':
+                raise UserError(_('Decide whether Raw Material Issue is required before starting production.'))
+            if self.rm_issue_requirement == 'required':
+                raise UserError(_('Raw Material Issue must be issued before starting production.'))
         if self.production_tracking_state != 'not_started':
             raise UserError(_('Production tracking has already been started or completed.'))
         self._write_production_tracking_values({
@@ -132,17 +232,7 @@ class MrpProduction(models.Model):
         return True
 
     def action_end_production_tracking(self):
-        self.ensure_one(); self._check_production_tracking_authority()
-        self.env.cr.execute('SELECT id FROM mrp_production WHERE id = %s FOR UPDATE', (self.id,))
-        self.invalidate_recordset(['production_tracking_state', 'production_started_on', 'production_ended_on'])
-        if self.production_tracking_state != 'in_progress' or not self.production_started_on:
-            raise UserError(_('Production must be started before it can be ended.'))
-        self._write_production_tracking_values({
-            'production_tracking_state': 'completed', 'production_ended_on': fields.Datetime.now(),
-            'production_ended_by': self.env.user.id,
-        })
-        self.message_post(body=_('Production tracking ended by %s.') % self.env.user.display_name)
-        return True
+        raise UserError(_('Production tracking is ended automatically when the Output Form is submitted.'))
 
     @api.constrains('production_request_line_id', 'product_id', 'product_qty', 'product_uom_id')
     def _check_production_request_link(self):
@@ -165,18 +255,27 @@ class MrpProduction(models.Model):
                 ) % (line.product_id.display_name, allocated - line.shortage_qty, line.product_uom_id.name))
 
     def write(self, vals):
+        tracking_fields = {
+            'production_tracking_state', 'production_started_on', 'production_started_by',
+            'production_ended_on', 'production_ended_by',
+        }
+        if tracking_fields.intersection(vals):
+            raise UserError(_('Production tracking fields can only be changed using Start/End Production actions.'))
+        if 'rm_issue_requirement' in vals:
+            raise UserError(_('The RM Issue requirement can only be changed through the decision wizard.'))
+        if 'rm_issue_status' in vals:
+            raise UserError(_('RM Issue status can only be changed through the RM Issue workflow.'))
         if 'output_form_completion_in_progress' in vals:
             raise UserError(_('The internal Output Form completion flag cannot be changed manually.'))
 
-        # Lock the Manufacturing Order while its Output Form is awaiting
-        # approval or has been approved. The lock is released only when the
-        # Manager rejects/sends the form back (state becomes rejected/returned).
+        # Lock the Manufacturing Order immediately after Output Form creation.
+        # The lock is released only when the form is rejected, returned or cancelled.
         # Standard Produce All is allowed only during the protected internal
         # completion transaction started by button_mark_done below.
         locked_forms = self.env['production.output.form'].sudo().search([
             ('production_id', 'in', self.ids),
             ('production_id.is_packing_order', '=', False),
-            ('state', 'in', ('submitted', 'approved', 'produced')),
+            ('state', 'in', ('draft', 'submitted', 'approved', 'produced')),
         ])
 
         if locked_forms:
@@ -200,7 +299,7 @@ class MrpProduction(models.Model):
 
                 if not internal_completion:
                     raise UserError(_(
-                        'This Manufacturing Order is locked by its submitted or approved Output Form. '
+                        'This Manufacturing Order is locked because an Output Form has been created. '
                         'Only a Manufacturing Manager can send the Output Form back to Production.'
                     ))
 
@@ -261,21 +360,28 @@ class MrpProduction(models.Model):
             for move in components
         )
 
-    @api.depends('state', 'product_qty', 'qty_producing', 'rm_issue_status', 'is_packing_order', 'move_raw_ids', 'move_raw_ids.product_id', 'move_raw_ids.state')
+    @api.depends('state', 'product_qty', 'qty_producing', 'rm_issue_status', 'rm_issue_requirement', 'is_packing_order', 'move_raw_ids', 'move_raw_ids.product_id', 'move_raw_ids.state')
     def _compute_show_produce(self):
         super()._compute_show_produce()
         for production in self:
             # If every component is FG Un-Pack, RM Issue is not required for this MO.
-            if not production.is_packing_order and production.rm_issue_status != 'issued' and not production._is_unpack_only_components():
+            if not production.is_packing_order and production.rm_issue_status != 'issued' and not production.rm_issue_not_required:
                 production.show_produce = False
                 production.show_produce_all = False
 
-    @api.depends('is_packing_order', 'move_raw_ids', 'move_raw_ids.product_id', 'move_raw_ids.state')
+    @api.depends('rm_issue_requirement', 'is_packing_order', 'move_raw_ids', 'move_raw_ids.product_id', 'move_raw_ids.state')
     def _compute_rm_issue_not_required(self):
         for rec in self:
-            rec.rm_issue_not_required = not rec.is_packing_order and rec._is_unpack_only_components()
+            rec.rm_issue_not_required = (
+                not rec.is_packing_order
+                and (rec.rm_issue_requirement == 'not_required' or rec._is_unpack_only_components())
+            )
 
-    @api.depends('is_packing_order', 'move_raw_ids', 'move_raw_ids.product_id', 'move_raw_ids.state')
+    @api.depends(
+        'is_packing_order', 'rm_issue_requirement', 'rm_issue_status',
+        'move_raw_ids', 'move_raw_ids.product_id', 'move_raw_ids.state',
+    )
+    @api.depends_context('uid')
     def _compute_show_request_rm_button(self):
         user = self.env.user
         is_admin = user.has_group('base.group_system')
@@ -291,7 +397,8 @@ class MrpProduction(models.Model):
             ]))
             rec.show_request_rm_button = (
                 (is_admin or is_production)
-                and not rec._is_unpack_only_components()
+                and rec.rm_issue_requirement == 'required'
+                and not rec.rm_issue_not_required
                 and not has_active_rm_issue
             )
 
@@ -310,34 +417,19 @@ class MrpProduction(models.Model):
     # RM ISSUE REQUEST (Production → Store)
     # -----------------------------------------------------
 
-    @api.depends(
-        'state',
-        'qc_batch_eligible',
-        'qc_quality_check_ids',
-        'qc_quality_check_ids.quality_request_status',
-    )
+    @api.depends('state', 'qc_unloading_approved', 'is_packing_order')
     @api.depends_context('uid')
     def _compute_output_form_button_visibility(self):
-        is_admin = self.env.user.has_group('base.group_system')
         for mo in self:
             active_form = self.env['production.output.form'].sudo().search_count([
                 ('production_id', '=', mo.id), ('state', '!=', 'cancelled'),
             ])
             valid_state = mo.state in ('confirmed', 'progress', 'to_close')
-            checks = mo.sudo().qc_quality_check_ids
-
-            # If no Quality Checks exist, QC request is not applicable.
-            # If checks exist, all of them must be requested.
-            quality_requested = (
-                    not checks
-                    or all(
-                check.quality_request_status == 'requested'
-                for check in checks
-            )
-            )
+            # Performance, Internal COA and Quality Request no longer gate Output Form creation.
+            # The existing Unloading acceptance remains required.
             mo.show_create_output_form_button = bool(
                 not mo.is_packing_order and valid_state and not active_form
-                and quality_requested and (is_admin or mo.qc_batch_eligible)
+                and mo.qc_unloading_approved
             )
 
     def _compute_output_form_count(self):
@@ -369,17 +461,8 @@ class MrpProduction(models.Model):
             raise UserError(_('Output Forms are not required for Packing Instructions.'))
         if self.state not in ('confirmed', 'progress', 'to_close'):
             raise UserError(_('Only confirmed, in-progress or To Close Manufacturing Orders can have an Output Form.'))
-        checks = self.sudo().qc_quality_check_ids
-        if checks and any(
-                check.quality_request_status != 'requested'
-                for check in checks
-        ):
-            raise UserError(_(
-                'Output Form creation is allowed only after all existing '
-                'Quality Checks for this Manufacturing Order have been requested.'
-            ))
-        if not getattr(self, 'qc_batch_eligible', False):
-            raise UserError(_('This Manufacturing Order has not passed all required QC gates (Unloading, Performance Test and Internal COA).'))
+        if not self.qc_unloading_approved:
+            raise UserError(_('The existing Unloading Request must be accepted before creating or submitting the Output Form.'))
         return True
 
     def action_create_output_form(self):
@@ -398,8 +481,7 @@ class MrpProduction(models.Model):
                 'Please check the existing Output Form.'
             ))
 
-        if not self.env.user.has_group('base.group_system'):
-            self._check_output_form_eligibility()
+        self._check_output_form_eligibility()
 
         form = self.env['production.output.form'].create({
             'production_id': self.id
@@ -418,7 +500,7 @@ class MrpProduction(models.Model):
             ('state', 'in', ('confirmed', 'progress', 'to_close')),
             ('is_packing_order', '=', False),
         ])
-        eligible = candidates.filtered(lambda mo: mo.qc_batch_eligible)
+        eligible = candidates.filtered(lambda mo: mo.qc_unloading_approved)
         active_forms = self.env['production.output.form'].sudo().search([
             ('production_id', 'in', eligible.ids), ('state', '!=', 'cancelled'),
         ])
@@ -432,6 +514,23 @@ class MrpProduction(models.Model):
             'context': {'create': False},
         }
 
+    def _check_output_form_qa_gates(self):
+        self.ensure_one()
+        issues = []
+        if not self.qc_batch_eligible:
+            if self.qc_performance_state not in ('passed', 'not_required'):
+                issues.append(_('Performance Test: %s') % dict(self._fields['qc_performance_state'].selection).get(self.qc_performance_state, self.qc_performance_state))
+            if self.qc_internal_coa_state not in ('passed', 'not_required'):
+                issues.append(_('Internal COA: %s') % dict(self._fields['qc_internal_coa_state'].selection).get(self.qc_internal_coa_state, self.qc_internal_coa_state))
+            if not self.qc_unloading_approved:
+                issues.append(_('Unloading Request is not accepted'))
+        checks = self.sudo().qc_quality_check_ids
+        if checks and any(check.quality_request_status != 'requested' for check in checks):
+            issues.append(_('Quality Request has not been submitted for all Quality Checks'))
+        if issues:
+            raise UserError(_('Manufacturing Order cannot be completed until the QA gates are passed: %s') % '; '.join(issues))
+        return True
+
     def button_mark_done(self):
         # Packing Instructions follow the standard MRP completion flow. They do
         # not require an Output Form, Unloading approval or Performance Test.
@@ -442,12 +541,18 @@ class MrpProduction(models.Model):
             ('production_id', 'in', normal_orders.ids), ('state', '!=', 'cancelled'),
         ])
         for mo in normal_orders:
+            if mo.rm_issue_status != 'issued' and not mo.rm_issue_not_required:
+                if mo.rm_issue_requirement == 'pending':
+                    raise UserError(_('Decide whether Raw Material Issue is required before Produce All.'))
+                if mo.rm_issue_requirement == 'required':
+                    raise UserError(_('Raw Material Issue must be issued before Produce All.'))
             form = output_forms.filtered(lambda item: item.production_id == mo)[:1]
             if not form or form.state != 'approved':
                 raise UserError(_('An approved Output Form is required before Produce All.'))
             if not (self.env.user.has_group('rsd_quality.group_unloading_request_supervisor') or self.env.user.has_group('base.group_system')):
                 raise UserError(_('Only an authorised Production Supervisor can use Produce All after Output Form approval.'))
             mo._check_output_form_eligibility()
+            mo._check_output_form_qa_gates()
             pending_returns = self.env['rm.return'].search_count([
                 ('mo_id', '=', mo.id), ('state', 'in', ['draft', 'submitted']),
             ])
@@ -486,8 +591,10 @@ class MrpProduction(models.Model):
     def action_request_rm_issue(self):
         self.ensure_one()
         self._check_rm_function_state()
-        if self._is_unpack_only_components():
-            raise UserError(_('RM Issue is not required because all components of this Manufacturing Order are Finished Goods (Un-Pack).'))
+        if self.rm_issue_not_required:
+            raise UserError(_('RM Issue is not required for this Manufacturing Order.'))
+        if self.rm_issue_requirement != 'required':
+            raise UserError(_('First decide whether Raw Material Issue is required for this Manufacturing Order.'))
 
         # Serialize requests for this MO so concurrent clicks cannot create duplicates.
         self.env.cr.execute(
@@ -535,8 +642,8 @@ class MrpProduction(models.Model):
             return {'type': 'ir.actions.act_window', 'name': _('RM Issue'), 'res_model': 'rm.issue', 'view_mode': 'form', 'res_id': issues.id, 'target': 'current'}
         return {'type': 'ir.actions.act_window', 'name': _('RM Issues'), 'res_model': 'rm.issue', 'view_mode': 'list,form', 'domain': [('mo_id', '=', self.id)], 'target': 'current'}
 
-    # Request Unloading is available only after RM Issue has been marked Issued.
-    @api.depends("unloading_request_ids.state", "rm_issue_status", "is_packing_order", "state")
+    # Preserve the Unloading workflow; when RM Issue is explicitly Not Required, bypass only that prerequisite.
+    @api.depends("unloading_request_ids.state", "rm_issue_status", "rm_issue_requirement", "rm_issue_not_required", "is_packing_order", "state")
     @api.depends_context("uid")
     def _compute_unloading_request_controls(self):
         super()._compute_unloading_request_controls()
@@ -544,13 +651,13 @@ class MrpProduction(models.Model):
             production.show_request_unloading_button = bool(
                 production.show_request_unloading_button
                 and not production.is_packing_order
-                and production.rm_issue_status == 'issued'
+                and (production.rm_issue_status == 'issued' or production.rm_issue_not_required)
             )
 
     def action_create_unloading_request(self):
         self.ensure_one()
         if self.is_packing_order:
             raise UserError(_('Unloading Requests are not required for Packing Instructions.'))
-        if self.rm_issue_status != 'issued':
-            raise UserError(_('Request Unloading is available only after RM Issue has been marked as Issued.'))
+        if self.rm_issue_status != 'issued' and not self.rm_issue_not_required:
+            raise UserError(_('Request Unloading is available only after RM Issue is issued or marked Not Required.'))
         return super().action_create_unloading_request()

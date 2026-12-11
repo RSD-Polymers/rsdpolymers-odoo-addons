@@ -85,8 +85,8 @@ class RSDQualityStageTest(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        if not (self.env.user.has_group('rsd_quality.group_application_test_user') or self.env.user.has_group('base.group_system')):
-            raise AccessError(_('Only an Application Test User or System Administrator can create a Performance Test.'))
+        if not (self.env.user.has_group('rsd_quality.group_application_test_user') or self.env.user.has_group('rsd_quality.group_unloading_request_supervisor') or self.env.user.has_group('base.group_system')):
+            raise AccessError(_('Only an Application Test User, Production Supervisor or System Administrator can create a Performance Test.'))
         for vals in vals_list:
             if vals.get('test_kind') not in ('performance', 'internal_coa'):
                 raise ValidationError(_('Invalid QC test type.'))
@@ -97,6 +97,15 @@ class RSDQualityStageTest(models.Model):
                 raise ValidationError(_('Performance Tests are not required for Packing Instructions.'))
             if vals.get('test_kind') == 'internal_coa':
                 raise ValidationError(_('Internal COA is managed through the existing Odoo Quality Check workflow.'))
+            if vals.get('test_kind') == 'performance':
+                output_form = self.env['production.output.form'].sudo().search([
+                    ('production_id', '=', prod.id),
+                    ('state', 'in', ('submitted', 'approved', 'produced')),
+                ], order='id desc', limit=1)
+                if not output_form or output_form.performance_decision != 'required':
+                    raise ValidationError(_('A Performance Test can only be created after it is requested from the submitted Output Form.'))
+                if output_form.performance_test_id and output_form.performance_test_id.state != 'cancelled':
+                    raise ValidationError(_('A Performance Test is already linked to this Output Form.'))
             assigned_id = vals.get('assigned_user_id')
             if assigned_id:
                 assigned = self.env['res.users'].browse(assigned_id)
@@ -153,7 +162,7 @@ class RSDQualityStageTest(models.Model):
         return True
 
     def action_mark_not_required(self):
-        raise UserError(_('Performance Test necessity is decided by the Production Supervisor on the Manufacturing Order.'))
+        raise UserError(_('Performance Test necessity is decided from the submitted Output Form.'))
 
 
 class RSDQualityStageTestLine(models.Model):
@@ -188,36 +197,22 @@ class RSDQualityStageTestLine(models.Model):
                 rec.is_pass = value.casefold() == (rec.expected_text or '').strip().casefold()
 
 
-class ProductProductQCTestPolicy(models.Model):
-    _inherit = 'product.product'
-
-    performance_test_policy = fields.Selection([
-        ('mandatory', 'Mandatory'),
-        ('optional', 'Optional'),
-    ], string='Performance Test Policy', default='optional', required=True,
-    help='Mandatory: a Performance Test is automatically created after unloading approval. Optional: the Production Supervisor decides whether to request it.')
-
-
 class MrpProductionQCGate(models.Model):
     _inherit = 'mrp.production'
 
     qc_performance_required = fields.Boolean(string='Performance Test Required', compute='_compute_qc_gate')
-    qc_performance_policy = fields.Selection(related='product_id.performance_test_policy', string='Performance Test Policy', readonly=True)
-    qc_performance_decision = fields.Selection([
-        ('pending', 'Supervisor Decision Pending'),
-        ('required', 'Required'),
-        ('not_required', 'Not Required'),
-    ], string='Optional Performance Test Decision', default='pending', copy=False, tracking=True)
-    qc_performance_test_ids = fields.One2many('rsd.quality.stage.test', 'production_id', domain=[('test_kind', '=', 'performance')])
+    qc_performance_test_ids = fields.One2many(
+        'rsd.quality.stage.test', 'production_id',
+        domain=[('test_kind', '=', 'performance')],
+    )
     qc_quality_check_ids = fields.One2many('quality.check', 'production_id', string='Quality Checks')
     qc_internal_coa_state = fields.Selection([
-        ('pending', 'Pending'),
-        ('passed', 'Passed'),
-        ('failed', 'Failed'),
-        ('not_required', 'Not Required'),
+        ('pending', 'Pending'), ('passed', 'Passed'), ('failed', 'Failed'), ('not_required', 'Not Required'),
     ], compute='_compute_qc_gate')
-    qc_performance_state = fields.Selection([('pending', 'Pending'), ('passed', 'Passed'), ('failed', 'Failed'), ('not_required', 'Not Required')], compute='_compute_qc_gate')
-    qc_batch_eligible = fields.Boolean(compute='_compute_qc_gate', string='Eligible for Output', store=False)
+    qc_performance_state = fields.Selection([
+        ('pending', 'Pending'), ('passed', 'Passed'), ('failed', 'Failed'), ('not_required', 'Not Required'),
+    ], compute='_compute_qc_gate')
+    qc_batch_eligible = fields.Boolean(compute='_compute_qc_gate', string='Eligible for MO Completion', store=False)
     qc_unloading_approved = fields.Boolean(compute='_compute_qc_gate', string='Unloading Approved')
 
     def _internal_coa_checks(self):
@@ -227,11 +222,15 @@ class MrpProductionQCGate(models.Model):
             and check.point_id and 'internal qc' in (check.point_id.title or '').casefold()
         )
 
-    @api.depends('product_id.performance_test_policy', 'qc_performance_decision',
-                 'qc_performance_test_ids.state', 'unloading_request_ids.state',
-                 'qc_quality_check_ids.quality_state', 'qc_quality_check_ids.point_id.title',
-                 'qc_quality_check_ids.product_id')
+    @api.depends(
+        'qc_performance_test_ids.state',
+        'unloading_request_ids.state',
+        'qc_quality_check_ids.quality_state',
+        'qc_quality_check_ids.point_id.title',
+        'qc_quality_check_ids.product_id',
+    )
     def _compute_qc_gate(self):
+        OutputForm = self.env['production.output.form'].sudo()
         for mo in self:
             if mo.is_packing_order:
                 mo.qc_performance_required = False
@@ -241,35 +240,25 @@ class MrpProductionQCGate(models.Model):
                 mo.qc_batch_eligible = False
                 continue
 
-            perf = mo.sudo().qc_performance_test_ids.filtered(
-                lambda t: t.test_kind == 'performance'
-            ).sorted('id')[-1:]
-            policy = mo.product_id.performance_test_policy or 'optional'
-            if perf:
-                pstate = perf.state
-                # A Mandatory Performance Test can never be waived.
-                if policy == 'mandatory' and pstate == 'not_required':
-                    pstate = 'pending'
-            elif policy == 'mandatory':
-                pstate = 'pending'
-            elif mo.qc_performance_decision == 'not_required':
+            performance_tests = mo.sudo().qc_performance_test_ids.filtered(
+                lambda test: test.test_kind == 'performance' and test.state != 'cancelled'
+            ).sorted('id')
+            output_form = OutputForm.search([('production_id', '=', mo.id)], order='id desc', limit=1)
+            if output_form and output_form.performance_decision == 'not_required':
                 pstate = 'not_required'
-            elif mo.qc_performance_decision == 'required':
-                pstate = 'pending'
+            elif performance_tests:
+                pstate = performance_tests[-1].state
+                pstate = pstate if pstate in ('passed', 'failed') else 'pending'
             else:
-                # Optional tests remain blocked until the Production Supervisor
-                # explicitly chooses Required or Not Required.
                 pstate = 'pending'
-            mo.qc_performance_required = policy == 'mandatory' or mo.qc_performance_decision == 'required'
-            mo.qc_performance_state = pstate if pstate in ('passed', 'failed', 'not_required') else 'pending'
+            mo.qc_performance_required = bool(performance_tests)
+            mo.qc_performance_state = pstate
 
             internal_points = self.env['quality.point'].sudo().search([
                 ('product_ids', 'in', [mo.product_id.id]),
                 ('title', 'ilike', 'Internal QC'),
             ])
             if not internal_points:
-                # No Internal QC Quality Point is configured for this product,
-                # so Internal COA is not applicable to this Manufacturing Order.
                 cstate = 'not_required'
             else:
                 point_states = []
@@ -284,79 +273,36 @@ class MrpProductionQCGate(models.Model):
                 else:
                     cstate = 'pending'
             mo.qc_internal_coa_state = cstate
+
             latest_unloading = mo.sudo().unloading_request_ids.sorted(
-                lambda r: (r.request_date, r.id)
+                lambda request: (request.request_date, request.id)
             )[-1:]
             unloading_ok = bool(latest_unloading and latest_unloading.state == 'accepted')
             mo.qc_unloading_approved = unloading_ok
+            # Output Form creation/submission is no longer gated by these results.
+            # The final Produce All action still checks Performance and Internal COA.
             mo.qc_batch_eligible = (
                 unloading_ok
                 and pstate in ('passed', 'not_required')
                 and cstate in ('passed', 'not_required')
             )
 
-    def _create_mandatory_performance_test(self):
-        for mo in self:
-            if mo.is_packing_order:
-                continue
-            if mo.product_id.performance_test_policy != 'mandatory':
-                continue
-            existing = mo.qc_performance_test_ids.filtered(lambda t: t.state != 'cancelled')
-            if existing:
-                continue
-            template = self.env['rsd.quality.spec.template'].search([
-                ('product_id', '=', mo.product_id.id), ('test_kind', '=', 'performance'),
-                ('active', '=', True), ('company_id', 'in', [False, mo.company_id.id]),
-            ], limit=1)
-            self.env['rsd.quality.stage.test'].sudo().create({
-                'production_id': mo.id,
-                'test_kind': 'performance',
-                'template_id': template.id if template else False,
-            })
-
-    def action_request_optional_performance_test(self):
-        self.ensure_one()
-        if not (self.env.user.has_group('rsd_quality.group_unloading_request_supervisor') or self.env.user.has_group('base.group_system')):
-            raise AccessError(_('Only the Production Supervisor or System Administrator can decide whether an optional Performance Test is required.'))
-        if self.is_packing_order:
-            raise UserError(_('Performance Tests are not required for Packing Instructions.'))
-        if self.product_id.performance_test_policy != 'optional':
-            raise UserError(_('This product has a Mandatory Performance Test policy.'))
-        if not self.qc_unloading_approved:
-            raise UserError(_('Unloading must be approved before deciding on an optional Performance Test.'))
-        if self.qc_performance_decision != 'pending':
-            raise UserError(_('The optional Performance Test decision has already been made.'))
-        self.write({'qc_performance_decision': 'required'})
-        self.env['rsd.quality.stage.test'].sudo().create({
-            'production_id': self.id,
-            'test_kind': 'performance',
-            'template_id': self.env['rsd.quality.spec.template'].search([
-                ('product_id', '=', self.product_id.id), ('test_kind', '=', 'performance'),
-                ('active', '=', True), ('company_id', 'in', [False, self.company_id.id]),
-            ], limit=1).id,
-        })
-        return True
-
-    def action_skip_optional_performance_test(self):
-        self.ensure_one()
-        if self.is_packing_order:
-            raise UserError(_('Performance Tests are not required for Packing Instructions.'))
-        if not (self.env.user.has_group('rsd_quality.group_unloading_request_supervisor') or self.env.user.has_group('base.group_system')):
-            raise AccessError(_('Only the Production Supervisor or System Administrator can decide whether an optional Performance Test is required.'))
-        if self.product_id.performance_test_policy != 'optional':
-            raise UserError(_('A Mandatory Performance Test cannot be skipped.'))
-        if not self.qc_unloading_approved:
-            raise UserError(_('Unloading must be approved before deciding on an optional Performance Test.'))
-        if self.qc_performance_decision != 'pending':
-            raise UserError(_('The optional Performance Test decision has already been made.'))
-        self.write({'qc_performance_decision': 'not_required'})
-        return True
-
     def action_create_qc_stage_test(self):
         self.ensure_one()
         kind = self.env.context.get('qc_test_kind')
         if kind != 'performance':
             raise UserError(_('Internal COA is handled by the existing Odoo Quality Check; only Performance Tests can be created here.'))
-        if not (self.env.user.has_group('rsd_quality.group_application_test_user') or self.env.user.has_group('rsd_quality.group_quality_test_user') or self.env.user.has_group('base.group_system')):
+        if not (
+            self.env.user.has_group('rsd_quality.group_application_test_user')
+            or self.env.user.has_group('rsd_quality.group_quality_test_user')
+            or self.env.user.has_group('base.group_system')
+        ):
             raise AccessError(_('Only an Application Test User or System Administrator can create a Performance Test.'))
-        return {'type': 'ir.actions.act_window', 'name': _('New Performance Test'), 'res_model': 'rsd.quality.stage.test', 'view_mode': 'form', 'target': 'current', 'context': {'default_production_id': self.id, 'default_test_kind': kind}}
+        return {
+            'type': 'ir.actions.act_window',
+            'name': _('New Performance Test'),
+            'res_model': 'rsd.quality.stage.test',
+            'view_mode': 'form',
+            'target': 'current',
+            'context': {'default_production_id': self.id, 'default_test_kind': kind},
+        }

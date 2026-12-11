@@ -21,3 +21,5 @@ from . import production_request_feedback_wizard
 
 from . import output_form
 from . import stock_move
+
+from . import rm_issue_decision_wizard

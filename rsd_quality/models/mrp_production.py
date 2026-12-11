@@ -40,36 +40,33 @@ class MrpProduction(models.Model):
         "qc_quality_check_ids",
         "qc_quality_check_ids.quality_request_status",
         "unloading_request_ids.state",
+        "state",
     )
     @api.depends_context("uid")
     def _compute_quality_request_controls(self):
         is_production_user = self.env.user.has_group("mrp.group_mrp_user")
-
+        OutputForm = self.env["production.output.form"].sudo()
         for production in self:
             accepted = production.is_packing_order or any(
-                req.state == "accepted"
-                for req in production.unloading_request_ids
+                req.state == "accepted" for req in production.unloading_request_ids
             )
-
             checks = production.sudo().qc_quality_check_ids
-
             pending_request = checks.filtered(
                 lambda check: check.quality_request_status != "requested"
             )
-
-            approved_output_form = self.env[
-                                       "production.output.form"
-                                   ].sudo().search_count([
+            output_form = OutputForm.search([
                 ("production_id", "=", production.id),
-                ("state", "=", "approved"),
-            ]) > 0
-
+                ("state", "in", ("submitted", "approved", "produced")),
+            ], order="id desc", limit=1)
+            submitted_output_form = production.is_packing_order or bool(
+                output_form and output_form.performance_decision != "pending"
+            )
             production.show_request_quality_button = bool(
                 is_production_user
                 and accepted
+                and submitted_output_form
                 and checks
                 and pending_request
-                and not approved_output_form
                 and production.state not in ("draft", "cancel", "done")
             )
 
@@ -84,6 +81,15 @@ class MrpProduction(models.Model):
 
         if self.state in ("draft", "cancel", "done"):
             raise UserError(_("Quality Checks can only be requested for an active Manufacturing Order."))
+        output_form = self.env["production.output.form"].sudo().search([
+            ("production_id", "=", self.id),
+            ("state", "in", ("submitted", "approved", "produced")),
+        ], order="id desc", limit=1)
+        if not self.is_packing_order:
+            if not output_form:
+                raise UserError(_("Submit the Output Form before requesting Quality Inspection."))
+            if output_form.performance_decision == "pending":
+                raise UserError(_("Decide whether a Performance Request is required before requesting Quality Inspection."))
         if not self.is_packing_order and not self.unloading_request_ids.filtered(lambda req: req.state == "accepted"):
             raise UserError(_("The Chemist must accept the Unloading Request before Quality Checks can be requested."))
 

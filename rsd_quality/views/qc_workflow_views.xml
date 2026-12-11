@@ -18,20 +18,6 @@
   </sheet><chatter/></form></field>
  </record>
 
- <record id="product_product_form_performance_test_policy" model="ir.ui.view">
-  <field name="name">product.product.form.performance.test.policy</field>
-  <field name="model">product.product</field>
-  <field name="inherit_id" ref="product.product_normal_form_view"/>
-  <field name="arch" type="xml">
-   <!-- Keep the policy in its own labelled section on the Product Variant form. -->
-   <xpath expr="//sheet" position="inside">
-    <group string="Quality Settings" name="rsd_quality_settings">
-     <field name="performance_test_policy" string="Performance Test Policy"/>
-    </group>
-   </xpath>
-  </field>
- </record>
-
  <record id="qc_spec_template_action" model="ir.actions.act_window"><field name="name">QC Specification Templates</field><field name="res_model">rsd.quality.spec.template</field><field name="view_mode">list,form</field></record>
  <record id="qc_stage_test_action" model="ir.actions.act_window"><field name="name">Performance Tests</field><field name="res_model">rsd.quality.stage.test</field><field name="view_mode">list,form</field><field name="domain">[('test_kind', '=', 'performance')]</field></record>
  <menuitem id="qc_workflow_root_menu" name="QC Workflow" parent="quality_control.menu_quality_control" sequence="45" groups="rsd_quality.group_quality_test_user,rsd_quality.group_unloading_request_chemist,rsd_quality.group_application_test_user,base.group_system"/>

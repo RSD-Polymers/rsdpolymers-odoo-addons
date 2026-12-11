@@ -414,6 +414,9 @@ class RmIssue(models.Model):
             'production_acknowledged_date',
         }
         for vals in vals_list:
+            mo = self.env['mrp.production'].browse(vals.get('mo_id')).exists() if vals.get('mo_id') else self.env['mrp.production']
+            if mo and (mo.rm_issue_not_required or mo.rm_issue_requirement != 'required'):
+                raise UserError(_('RM Issue can only be created when the Manufacturing Order decision is RM Issue Required.'))
             if acknowledgement_fields.intersection(vals):
                 raise UserError(_('Production acknowledgement can only be recorded after issuing the RM.'))
             if vals.get('name', 'New') == 'New':
@@ -425,6 +428,8 @@ class RmIssue(models.Model):
         if not (self.env.user.has_group('mrp.group_mrp_user') or self.env.user.has_group('base.group_system')):
             raise UserError(_('Only Production users can submit RM Issue requests.'))
         self.mo_id._check_rm_function_state()
+        if self.mo_id.rm_issue_not_required or self.mo_id.rm_issue_requirement != 'required':
+            raise UserError(_('RM Issue is not enabled for this Manufacturing Order.'))
         if not self.line_ids:
             raise UserError(_('Add at least one eligible raw-material line before submitting the request.'))
         if self.state != 'draft':
@@ -434,7 +439,7 @@ class RmIssue(models.Model):
         # Keep the MO-level readiness flag meaningful for the first request.
         # Later requests on an already-running MO must not re-block production.
         if self.mo_id.state == 'confirmed' and self.mo_id.rm_issue_status != 'issued':
-            self.mo_id.rm_issue_status = 'requested'
+            self.mo_id._write_rm_issue_status('requested')
         self.mo_id.message_post(body=_('RM Issue request %s was submitted by %s.') % (self.name, self.env.user.display_name))
         self.env['mail.mail'].sudo().create({
             'subject': 'RM Issue Request for %s' % self.mo_id.name,
@@ -466,7 +471,7 @@ class RmIssue(models.Model):
                 'issued_by': self.env.user.id,
             })
             if rm.mo_id and not self.env['rm.issue'].search_count([('mo_id', '=', rm.mo_id.id), ('state', '=', 'requested'), ('id', '!=', rm.id)]):
-                rm.mo_id.rm_issue_status = 'issued'
+                rm.mo_id._write_rm_issue_status('issued')
 
             body = f"""
                 <p>Hello Production Team,</p>

@@ -109,6 +109,31 @@
                             groups="rsd_quality.group_unloading_request_supervisor,base.group_system"
                             invisible="state not in ('draft','rejected','returned')"/>
 
+                    <button name="action_refresh_surplus_lot_lines"
+                            type="object"
+                            string="Refresh MO Lots"
+                            class="btn-secondary"
+                            groups="rsd_quality.group_unloading_request_supervisor,base.group_system"
+                            invisible="state not in ('draft','rejected','returned') or (return_picking_id and return_transfer_status != 'cancelled')"/>
+
+                    <button name="action_create_surplus_return_transfer"
+                            type="object"
+                            string="Return Surplus Materials"
+                            class="btn-secondary"
+                            groups="rsd_quality.group_unloading_request_supervisor,base.group_system"
+                            invisible="state not in ('draft','rejected','returned') or (return_picking_id and return_transfer_status != 'cancelled')"/>
+                    <button name="action_request_performance_test"
+                            type="object"
+                            string="Request Performance Test"
+                            class="btn-primary"
+                            groups="rsd_quality.group_unloading_request_supervisor,base.group_system"
+                            invisible="state not in ('submitted','approved','produced') or performance_decision != 'pending'"/>
+                    <button name="action_skip_performance_test"
+                            type="object"
+                            string="Skip Performance Test"
+                            class="btn-secondary"
+                            groups="rsd_quality.group_unloading_request_supervisor,base.group_system"
+                            invisible="state not in ('submitted','approved','produced') or performance_decision != 'pending'"/>
                     <button name="action_approve"
                             type="object"
                             string="Approve"
@@ -165,8 +190,12 @@
 
                         <group>
                             <field name="planned_output_qty"/>
-                            <field name="actual_output_qty"/>
+                            <field name="actual_output_qty" readonly="state not in ('draft','rejected','returned')"/>
                             <field name="output_uom_id"/>
+                            <field name="return_picking_id" readonly="1"/>
+                            <field name="return_transfer_status" readonly="1"/>
+                            <field name="performance_decision" readonly="1"/>
+                            <field name="performance_test_id" readonly="1"/>
                             <field name="variance_tracking_enabled" invisible="1"/>
                         </group>
                     </group>
@@ -191,6 +220,47 @@
                                 <field name="variance_total"/>
                             </group>
 
+                        </page>
+
+                        <page string="Extra Raw Material Used">
+                            <field name="extra_material_line_ids"
+                                   readonly="state not in ('draft','rejected','returned')">
+                                <list editable="bottom">
+                                    <field name="product_id" readonly="1"/>
+                                    <field name="quantity" readonly="1"/>
+                                    <field name="uom_id" readonly="1"/>
+                                    <field name="remarks"/>
+                                </list>
+                            </field>
+                        </page>
+
+                        <page string="Surplus Raw Material Returned">
+                            <field name="surplus_return_line_ids"
+                                   readonly="state not in ('draft','rejected','returned') or (return_picking_id and return_transfer_status != 'cancelled')">
+                                <list editable="bottom" create="0" delete="0">
+                                    <field name="product_id"/>
+                                    <field name="company_id" column_invisible="1"/>
+                                    <field name="lot_id" readonly="1"/>
+                                    <field name="source_location_id" readonly="1"/>
+                                    <field name="destination_location_id" domain="[('usage', '=', 'internal'), '|', ('company_id', '=', False), ('company_id', '=', company_id)]" options="{'no_create': True}"/>
+                                    <field name="consumed_qty" readonly="1"/>
+                                    <field name="returnable_qty" readonly="1"/>
+                                    <field name="quantity"/>
+                                    <field name="uom_id"/>
+                                </list>
+                            </field>
+                            <group>
+                                <field name="return_picking_id" readonly="1"/>
+                                <field name="return_transfer_status" readonly="1"/>
+                            </group>
+                            <field name="return_picking_ids" readonly="1">
+                                <list create="0" edit="0" delete="0">
+                                    <field name="name"/>
+                                    <field name="location_id"/>
+                                    <field name="location_dest_id"/>
+                                    <field name="state"/>
+                                </list>
+                            </field>
                         </page>
 
                         <page string="Additional Consumption Reasons"
@@ -218,6 +288,8 @@
                                 <field name="submitted_on"/>
                                 <field name="approved_by"/>
                                 <field name="approved_on"/>
+                                <field name="performance_decided_by"/>
+                                <field name="performance_decided_on"/>
                                 <field name="produced_on"/>
                                 <field name="rejection_reason"/>
                                 <field name="return_reason"/>

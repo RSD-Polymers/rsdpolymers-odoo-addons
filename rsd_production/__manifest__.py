@@ -1,7 +1,7 @@
 {
     "name": "RSD Polymer Production",
     'icon': '/rsd_sales/static/description/icon.png',
-    "version": "18.0.1.4.2",
+    "version": "18.0.1.4.4",
     "summary": "Production Module Customization",
     'description': """
         This is RSD Polymer Customization module for Sales.
@@ -14,6 +14,7 @@
         "security/production_request_security.xml",
         "security/ir.model.access.csv",
         "views/output_form_views.xml",
+        "views/rm_issue_decision_wizard_views.xml",
         "reports/delivery_challan_report.xml",
         "reports/delivery_challan_template.xml",
         "reports/mo_label_report.xml",

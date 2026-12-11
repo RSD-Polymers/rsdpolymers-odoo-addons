@@ -25,6 +25,13 @@ class StockPicking(models.Model):
         compute='_compute_is_store_user',
         store=False,
     )
+    output_form_id = fields.Many2one(
+        'production.output.form',
+        string='Output Form Surplus Return',
+        readonly=True,
+        copy=False,
+        index=True,
+    )
     rm_return_id = fields.Many2one(
         'rm.return',
         string='RM Return',
@@ -67,16 +74,73 @@ class StockPicking(models.Model):
             ('complete_name', '=', 'All / Sales / Finished Goods (Un-Pack)')
         ], limit=1)
         if not category:
-            raise UserError(_(
-                'The product category All / Sales / Finished Goods (Un-Pack) '
-                'was not found. Contact an administrator.'
-            ))
-        child_categories = self.env['product.category'].search([
-            ('id', 'child_of', category.id)
-        ])
+            unlinked_internal = self.filtered(
+                lambda picking: picking.picking_type_id.code == 'internal'
+                and not picking.rm_return_id and not picking.output_form_id
+            )
+            if unlinked_internal:
+                raise UserError(_(
+                    'The product category All / Sales / Finished Goods (Un-Pack) '
+                    'was not found. Contact an administrator.'
+                ))
+            child_categories = self.env['product.category']
+        else:
+            child_categories = self.env['product.category'].search([
+                ('id', 'child_of', category.id)
+            ])
 
         for picking in self:
             if picking.picking_type_id.code != 'internal':
+                continue
+
+            if picking.output_form_id:
+                form = picking.output_form_id
+                if (
+                    picking not in form.return_picking_ids
+                    or picking.picking_type_id.code != 'internal'
+                    or form.production_id.company_id != picking.company_id
+                    or form.state in ('cancelled', 'rejected')
+                ):
+                    raise UserError(_('This transfer does not match the linked Output Form surplus-return workflow.'))
+
+                expected = {}
+                for line in form.surplus_return_line_ids.filtered(lambda ln: ln.quantity > 0):
+                    source = line.source_location_id
+                    destination = line.destination_location_id
+                    if (
+                        not source or source.usage not in ('internal', 'production')
+                        or not destination or destination.usage != 'internal'
+                        or (source.company_id and source.company_id != picking.company_id)
+                        or (destination.company_id and destination.company_id != picking.company_id)
+                    ):
+                        raise UserError(_('A surplus-return line has an invalid source/destination location or company.'))
+                    qty = line.uom_id._compute_quantity(line.quantity, line.product_id.uom_id, round=False)
+                    key = (line.product_id.id, line.lot_id.id or False, source.id, destination.id)
+                    expected[key] = expected.get(key, 0.0) + qty
+
+                actual = {}
+                for move in (picking.move_ids | picking.move_ids_without_package).filtered(
+                    lambda mv: mv.product_id and mv.state != 'cancel'
+                ):
+                    if (
+                        move.location_id.usage not in ('internal', 'production')
+                        or move.location_dest_id.usage != 'internal'
+                        or (move.location_id.company_id and move.location_id.company_id != picking.company_id)
+                        or (move.location_dest_id.company_id and move.location_dest_id.company_id != picking.company_id)
+                    ):
+                        raise UserError(_('Every surplus-return stock move must use a Production/Internal source and an Internal destination belonging to this company.'))
+                    qty = move.product_uom._compute_quantity(move.product_uom_qty, move.product_id.uom_id, round=False)
+                    move_lot_ids = move.lot_ids.ids if 'lot_ids' in move._fields else []
+                    lot_id = move_lot_ids[0] if len(move_lot_ids) == 1 else False
+                    key = (move.product_id.id, lot_id, move.location_id.id, move.location_dest_id.id)
+                    actual[key] = actual.get(key, 0.0) + qty
+                if not expected or set(expected) != set(actual):
+                    raise UserError(_('The transfer products and lots must match the surplus return lines on the Output Form.'))
+                from odoo.tools.float_utils import float_compare
+                for key, expected_qty in expected.items():
+                    product = self.env['product.product'].browse(key[0])
+                    if float_compare(actual[key], expected_qty, precision_rounding=product.uom_id.rounding) != 0:
+                        raise UserError(_('The transfer quantities must match the surplus return quantities on the Output Form.'))
                 continue
 
             if picking.rm_return_id:
@@ -136,9 +200,15 @@ class StockPicking(models.Model):
     def create(self, vals_list):
         if any(vals.get('rm_return_id') for vals in vals_list):
             raise UserError(_('RM Return links can only be assigned by the RM Return workflow.'))
+        if any(vals.get('output_form_id') for vals in vals_list):
+            raise UserError(_('Output Form links can only be assigned by the Output Form workflow.'))
         return super().create(vals_list)
 
     def write(self, vals):
+        if 'output_form_id' in vals and any(
+            picking.output_form_id.id != vals.get('output_form_id', False) for picking in self
+        ):
+            raise UserError(_('Output Form links can only be changed by the Output Form workflow.'))
         if 'rm_return_id' in vals and any(
             picking.rm_return_id.id != vals.get('rm_return_id', False) for picking in self
         ):
@@ -152,18 +222,58 @@ class StockPicking(models.Model):
             raise UserError(_('Only the linked Draft RM Return can be attached to this transfer.'))
         return super(StockPicking, self).write({'rm_return_id': rm_return.id})
 
+    def _link_output_form_workflow(self, output_form):
+        self.ensure_one()
+        if output_form.state not in ('draft', 'rejected', 'returned'):
+            raise UserError(_('Only a pre-submission Output Form can be attached to this transfer.'))
+        return super(StockPicking, self).write({'output_form_id': output_form.id})
+
     def action_confirm(self):
         # RM Return transfers must be checked regardless of the current user.
         # Other internal transfers are restricted for Production department users.
-        if self._is_production_department_user() or self.filtered('rm_return_id'):
+        if self._is_production_department_user() or self.filtered(lambda p: p.rm_return_id or p.output_form_id):
             self._check_production_fg_transfer(rm_return_expected_state='draft')
         return super().action_confirm()
 
     def button_validate(self):
+        for picking in self.filtered('output_form_id'):
+            if not picking.is_store_user:
+                raise UserError(_('Only Store department users or Stock Managers can validate an Output Form surplus-return transfer.'))
+            # This consolidated return must be validated in full. Do not allow a
+            # partial picking/backorder to mark the Output Form surplus as returned.
+            expected = {}
+            for line in picking.output_form_id.surplus_return_line_ids.filtered(lambda ln: ln.quantity > 0):
+                qty = line.uom_id._compute_quantity(line.quantity, line.product_id.uom_id, round=False)
+                key = (
+                    line.product_id.id, line.lot_id.id or False,
+                    line.source_location_id.id, line.destination_location_id.id,
+                )
+                expected[key] = expected.get(key, 0.0) + qty
+            actual = {}
+            for move in (picking.move_ids | picking.move_ids_without_package).filtered(
+                lambda mv: mv.product_id and mv.state != 'cancel'
+            ):
+                for move_line in move.move_line_ids.filtered(lambda ml: ml.quantity > 0):
+                    qty = move_line.product_uom_id._compute_quantity(
+                        move_line.quantity, move.product_id.uom_id, round=False
+                    )
+                    key = (
+                        move.product_id.id, move_line.lot_id.id or False,
+                        move_line.location_id.id, move_line.location_dest_id.id,
+                    )
+                    actual[key] = actual.get(key, 0.0) + qty
+            if not expected or set(expected) != set(actual):
+                raise UserError(_('All surplus-return products, lots and source/destination locations must be reserved for validation in this single transfer.'))
+            from odoo.tools.float_utils import float_compare
+            for key, expected_qty in expected.items():
+                product = self.env['product.product'].browse(key[0])
+                if float_compare(actual[key], expected_qty, precision_rounding=product.uom_id.rounding) != 0:
+                    raise UserError(_('Partial validation is not allowed for an Output Form surplus return. Reserve and validate the full quantity for every product, lot and location combination.'))
+
         # Recheck RM Return lines at validation too, because Store may edit the
         # stock moves after confirmation. Normal FG transfer restrictions remain
         # specific to Production department users.
-        if self._is_production_department_user() or self.filtered('rm_return_id'):
+        if self._is_production_department_user() or self.filtered(lambda p: p.rm_return_id or p.output_form_id):
             self._check_production_fg_transfer(rm_return_expected_state='submitted')
         return super().button_validate()
 

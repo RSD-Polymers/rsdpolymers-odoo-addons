@@ -4,6 +4,9 @@
         <field name="model">stock.picking</field>
         <field name="inherit_id" ref="stock.view_picking_form"/>
         <field name="arch" type="xml">
+            <xpath expr="//field[@name='origin']" position="after">
+                <field name="output_form_id" readonly="1" invisible="not output_form_id"/>
+            </xpath>
             <xpath expr="//header" position="inside">
                 <button name="action_create_production_requests"
                         type="object"
