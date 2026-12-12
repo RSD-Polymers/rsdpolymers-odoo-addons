@@ -255,8 +255,13 @@ class MrpProductionQCGate(models.Model):
             mo.qc_performance_state = pstate
 
             internal_points = self.env['quality.point'].sudo().search([
-                ('product_ids', 'in', [mo.product_id.id]),
+                ('active', '=', True),
+                ('company_id', '=', mo.company_id.id),
+                ('picking_type_ids', 'in', [mo.picking_type_id.id]),
                 ('title', 'ilike', 'Internal QC'),
+                '|',
+                ('product_ids', 'in', [mo.product_id.id]),
+                ('product_category_ids', 'in', [mo.product_id.categ_id.id]),
             ])
             if not internal_points:
                 cstate = 'not_required'
