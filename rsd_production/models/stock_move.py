@@ -92,10 +92,47 @@ class StockMoveLine(models.Model):
         return super().create(vals_list)
 
     def write(self, vals):
-        self._check_output_form_lock()
-        if vals.get('move_id'):
-            move = self.env['stock.move'].browse(vals['move_id'])
-            _assert_output_form_unlocked(self.env, move.mapped('raw_material_production_id').ids, _('Raw material operation lines'))
+        # Odoo MRP internally updates these two fields after stock reservation.
+        # Allow only when the values match the related stock move.
+        metadata_fields = {'production_id', 'workorder_id'}
+
+        is_valid_mrp_metadata_update = (
+                bool(vals)
+                and set(vals).issubset(metadata_fields)
+                and all(line.move_id.raw_material_production_id for line in self)
+        )
+
+        if is_valid_mrp_metadata_update:
+            for line in self:
+                move = line.move_id
+
+                if (
+                        'production_id' in vals
+                        and vals['production_id'] != (
+                        move.raw_material_production_id.id or False
+                )
+                ):
+                    is_valid_mrp_metadata_update = False
+                    break
+
+                if (
+                        'workorder_id' in vals
+                        and vals['workorder_id'] != (move.workorder_id.id or False)
+                ):
+                    is_valid_mrp_metadata_update = False
+                    break
+
+        if not is_valid_mrp_metadata_update:
+            self._check_output_form_lock()
+
+            if vals.get('move_id'):
+                move = self.env['stock.move'].browse(vals['move_id'])
+                _assert_output_form_unlocked(
+                    self.env,
+                    move.mapped('raw_material_production_id').ids,
+                    _('Raw material operation lines')
+                )
+
         return super().write(vals)
 
     def unlink(self):
