@@ -65,10 +65,73 @@ class MrpProduction(models.Model):
                 is_production_user
                 and accepted
                 and submitted_output_form
-                and checks
-                and pending_request
+                and (not checks or pending_request)
                 and production.state not in ("draft", "cancel", "done")
             )
+
+    def _generate_missing_quality_checks(self):
+        """Create missing Odoo Quality Checks for points applicable to this MO.
+
+        This helper is called only after action_request_quality has validated
+        the production user's access and the Output Form / unloading workflow.
+        Existing checks and their results are never modified.
+        """
+        QualityPoint = self.env["quality.point"].sudo()
+        QualityCheck = self.env["quality.check"].sudo()
+
+        for production in self:
+            if not production.picking_type_id:
+                raise UserError(_(
+                    "The Manufacturing Order has no Operation Type. Configure an Operation Type before requesting Quality Inspection."
+                ))
+
+            point_domain = [
+                ("active", "=", True),
+                ("company_id", "=", production.company_id.id),
+                ("picking_type_ids", "in", [production.picking_type_id.id]),
+                "|",
+                ("product_ids", "in", [production.product_id.id]),
+                ("product_category_ids", "in", [production.product_id.categ_id.id]),
+            ]
+            points = QualityPoint.search(point_domain)
+            existing_checks = production.sudo().qc_quality_check_ids
+
+            if not points and not existing_checks:
+                raise UserError(_(
+                    "No active Quality Control Points are configured for product '%(product)s' and operation type '%(operation)s'."
+                ) % {
+                                    "product": production.product_id.display_name,
+                                    "operation": production.picking_type_id.display_name,
+                                })
+
+            existing_point_ids = set(existing_checks.mapped("point_id").ids)
+
+            missing_points = points.filtered(
+                lambda point: point.id not in existing_point_ids
+            )
+            vals_list = []
+            for point in missing_points:
+                team = point.team_id
+                if not team:
+                    raise UserError(_(
+                        "Quality Control Point '%s' has no Quality Team."
+                    ) % point.display_name)
+                vals_list.append({
+                    "point_id": point.id,
+                    "production_id": production.id,
+                    "product_id": production.product_id.id,
+                    "company_id": production.company_id.id,
+                    "team_id": team.id,
+                    "user_id": point.user_id.id if "user_id" in point._fields and point.user_id else False,
+                    "test_type_id": point.test_type_id.id,
+                })
+
+            if vals_list:
+                QualityCheck.with_context(
+                    _rsd_create_quality_checks_from_request=True,
+                ).create(vals_list)
+
+        return True
 
     def action_request_quality(self):
         self.ensure_one()
@@ -93,17 +156,23 @@ class MrpProduction(models.Model):
         if not self.is_packing_order and not self.unloading_request_ids.filtered(lambda req: req.state == "accepted"):
             raise UserError(_("The Chemist must accept the Unloading Request before Quality Checks can be requested."))
 
+        # Generate missing checks only after all existing request validations pass.
+        self._generate_missing_quality_checks()
+        self.invalidate_recordset(["qc_quality_check_ids"])
         checks = self.sudo().qc_quality_check_ids
         if not checks:
-            raise UserError(_(
-                "No Quality Checks exist for this Manufacturing Order. "
-                "Please confirm that the applicable Quality Control Points are configured "
-                "and that automatic Quality Check generation is enabled."
-            ))
+            raise UserError(_("No Quality Checks could be generated for this Manufacturing Order."))
 
-        pending_checks = checks.filtered(lambda check: check.quality_request_status != "requested")
+        pending_checks = checks.filtered(
+            lambda check:
+            check.quality_state == "none"
+            and check.quality_request_status != "requested"
+        )
         if not pending_checks:
-            raise UserError(_("Quality Checks have already been requested for this Manufacturing Order."))
+            raise UserError(_(
+                "There are no pending Quality Checks available for this Manufacturing Order. "
+                "The checks may already be requested or inspected."
+            ))
 
         now = fields.Datetime.now()
         pending_checks.write({
@@ -158,7 +227,7 @@ class MrpProduction(models.Model):
             "tag": "display_notification",
             "params": {
                 "title": _("Quality Checks Requested"),
-                "message": _("Existing Quality Checks have been marked as Requested and the Quality Team has been notified."),
+                "message": _("Missing Quality Checks were generated where required, and all pending checks have been marked as Requested. The Quality Team has been notified."),
                 "type": "success",
                 "sticky": False,
             },
