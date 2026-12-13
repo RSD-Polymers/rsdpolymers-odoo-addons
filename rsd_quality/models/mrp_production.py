@@ -135,68 +135,128 @@ class MrpProduction(models.Model):
 
     def action_request_quality(self):
         self.ensure_one()
-        if not self.env.user.has_group("mrp.group_mrp_user"):
-            raise AccessError(_("Only Production users can request Quality Checks."))
 
-        # Lock the MO row to prevent two users from submitting the same request.
-        self.env.cr.execute("SELECT id FROM mrp_production WHERE id = %s FOR UPDATE", (self.id,))
-        self.invalidate_recordset(["qc_quality_check_ids", "unloading_request_ids"])
+        if not self.env.user.has_group("mrp.group_mrp_user"):
+            raise AccessError(
+                _("Only Production users can request Quality Checks.")
+            )
+
+        # Lock the MO to prevent concurrent Quality Request submissions.
+        self.env.cr.execute(
+            "SELECT id FROM mrp_production WHERE id = %s FOR UPDATE",
+            (self.id,)
+        )
+        self.invalidate_recordset([
+            "qc_quality_check_ids",
+            "unloading_request_ids",
+        ])
 
         if self.state in ("draft", "cancel", "done"):
-            raise UserError(_("Quality Checks can only be requested for an active Manufacturing Order."))
+            raise UserError(_(
+                "Quality Checks can only be requested for an active Manufacturing Order."
+            ))
+
         output_form = self.env["production.output.form"].sudo().search([
             ("production_id", "=", self.id),
             ("state", "in", ("submitted", "approved", "produced")),
         ], order="id desc", limit=1)
+
         if not self.is_packing_order:
             if not output_form:
-                raise UserError(_("Submit the Output Form before requesting Quality Inspection."))
+                raise UserError(_(
+                    "Submit the Output Form before requesting Quality Inspection."
+                ))
+
             if output_form.performance_decision == "pending":
-                raise UserError(_("Decide whether a Performance Request is required before requesting Quality Inspection."))
-        if not self.is_packing_order and not self.unloading_request_ids.filtered(lambda req: req.state == "accepted"):
-            raise UserError(_("The Chemist must accept the Unloading Request before Quality Checks can be requested."))
+                raise UserError(_(
+                    "Decide whether a Performance Request is required before requesting Quality Inspection."
+                ))
 
-        # Generate missing checks only after all existing request validations pass.
-        self._generate_missing_quality_checks()
-        self.invalidate_recordset(["qc_quality_check_ids"])
-        checks = self.sudo().qc_quality_check_ids
-        if not checks:
-            raise UserError(_("No Quality Checks could be generated for this Manufacturing Order."))
-
-        pending_checks = checks.filtered(
-            lambda check:
-            check.quality_state == "none"
-            and check.quality_request_status != "requested"
-        )
-        if not pending_checks:
+        if not self.is_packing_order and not self.unloading_request_ids.filtered(
+                lambda req: req.state == "accepted"
+        ):
             raise UserError(_(
-                "There are no pending Quality Checks available for this Manufacturing Order. "
-                "The checks may already be requested or inspected."
+                "The Chemist must accept the Unloading Request before Quality Checks can be requested."
             ))
 
-        now = fields.Datetime.now()
-        pending_checks.write({
-            "quality_request_status": "requested",
-            "quality_requested_by": self.env.user.id,
-            "quality_requested_on": now,
-        })
+        # Generate missing Quality Checks without duplicating existing checks.
+        self._generate_missing_quality_checks()
 
-        # Create one activity on each Quality Check for every Quality Test User.
-        # Activities are linked to quality.check, so users can open the exact check
-        # directly from My Activities instead of navigating from the MO chatter.
-        quality_group = self.env.ref("rsd_quality.group_quality_test_user", raise_if_not_found=False)
-        quality_users = quality_group.sudo().users.filtered(lambda user: user.active) if quality_group else self.env["res.users"]
+        self.invalidate_recordset(["qc_quality_check_ids"])
+
+        checks = self.sudo().qc_quality_check_ids
+
+        if not checks:
+            raise UserError(_(
+                "No Quality Checks could be generated for this Manufacturing Order."
+            ))
+
+        # IMPORTANT:
+        # Request status and inspection result are independent.
+        # Include NONE, PASS and FAIL results.
+        checks_to_request = checks.filtered(
+            lambda check:
+            check.quality_request_status != "requested"
+        )
+
+        # If everything is already requested, return success.
+        # Do not generate duplicate activities or change inspection results.
+        if not checks_to_request:
+            return {
+                "type": "ir.actions.client",
+                "tag": "display_notification",
+                "params": {
+                    "title": _("Quality Checks Already Requested"),
+                    "message": _(
+                        "All Quality Checks for this Manufacturing Order "
+                        "have already been requested."
+                    ),
+                    "type": "success",
+                    "sticky": False,
+                },
+            }
+
+        # Validate Quality users before updating request statuses.
+        quality_group = self.env.ref(
+            "rsd_quality.group_quality_test_user",
+            raise_if_not_found=False
+        )
+
+        quality_users = (
+            quality_group.sudo().users.filtered(lambda user: user.active)
+            if quality_group
+            else self.env["res.users"]
+        )
+
         if not quality_users:
             raise UserError(_(
                 "No active users were found in the Quality Test User group. "
                 "Please assign Quality users before requesting inspection."
             ))
 
+        # Update ONLY request-related fields.
+        # Existing pass/fail inspection results remain untouched.
+        now = fields.Datetime.now()
+
+        checks_to_request.write({
+            "quality_request_status": "requested",
+            "quality_requested_by": self.env.user.id,
+            "quality_requested_on": now,
+        })
+
+        # Create one activity per newly requested Quality Check
+        # for each active Quality Test User.
         activity_type = self.env.ref("mail.mail_activity_data_todo")
-        quality_check_model_id = self.env["ir.model"]._get_id("quality.check")
+
+        quality_check_model_id = self.env["ir.model"]._get_id(
+            "quality.check"
+        )
+
         Activity = self.env["mail.activity"].sudo()
-        for check in pending_checks:
+
+        for check in checks_to_request:
             for quality_user in quality_users:
+
                 existing_activity = Activity.search([
                     ("res_model_id", "=", quality_check_model_id),
                     ("res_id", "=", check.id),
@@ -204,18 +264,22 @@ class MrpProduction(models.Model):
                     ("activity_type_id", "=", activity_type.id),
                     ("summary", "=", "Perform Quality Inspection"),
                 ], limit=1)
+
                 if existing_activity:
                     continue
+
                 Activity.create({
                     "activity_type_id": activity_type.id,
                     "summary": "Perform Quality Inspection",
                     "note": _(
-                        "Production has requested inspection. Manufacturing Order: %(mo)s. "
-                        "Product: %(product)s. Please open this Quality Check and record the inspection result."
+                        "Production has requested inspection. "
+                        "Manufacturing Order: %(mo)s. "
+                        "Product: %(product)s. "
+                        "Please open this Quality Check and record the inspection result."
                     ) % {
-                        "mo": self.display_name,
-                        "product": check.product_id.display_name or "-",
-                    },
+                                "mo": self.display_name,
+                                "product": check.product_id.display_name or "-",
+                            },
                     "res_model_id": quality_check_model_id,
                     "res_id": check.id,
                     "user_id": quality_user.id,
@@ -227,7 +291,11 @@ class MrpProduction(models.Model):
             "tag": "display_notification",
             "params": {
                 "title": _("Quality Checks Requested"),
-                "message": _("Missing Quality Checks were generated where required, and all pending checks have been marked as Requested. The Quality Team has been notified."),
+                "message": _(
+                    "%s Quality Check(s) have been marked as Requested. "
+                    "Existing inspection results have been preserved. "
+                    "The Quality Team has been notified."
+                ) % len(checks_to_request),
                 "type": "success",
                 "sticky": False,
             },
