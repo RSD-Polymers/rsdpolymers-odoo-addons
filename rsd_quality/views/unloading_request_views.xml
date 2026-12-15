@@ -143,5 +143,5 @@
               parent="quality_control.menu_quality_control"
               action="quality_unloading_request_action"
               sequence="40"
-              groups="rsd_quality.group_unloading_request_supervisor,rsd_quality.group_unloading_request_chemist,base.group_system"/>
+              groups="rsd_production.group_unloading_request_supervisor,rsd_quality.group_unloading_request_chemist,base.group_system"/>
 </odoo>

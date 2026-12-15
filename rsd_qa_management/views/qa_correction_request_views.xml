@@ -1,0 +1,83 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <record id="view_qa_manufacturing_correction_request_list" model="ir.ui.view">
+        <field name="name">qa.manufacturing.correction.request.list</field>
+        <field name="model">qa.manufacturing.correction.request</field>
+        <field name="arch" type="xml">
+            <list string="Manufacturing Correction Requests"
+                  decoration-success="state == 'completed'"
+                  decoration-warning="state == 'in_progress'"
+                  decoration-danger="state == 'rejected'">
+                <field name="name"/>
+                <field name="deviation_id"/>
+                <field name="production_id"/>
+                <field name="output_form_id"/>
+                <field name="requested_by_id"/>
+                <field name="state" widget="badge"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_qa_manufacturing_correction_request_form" model="ir.ui.view">
+        <field name="name">qa.manufacturing.correction.request.form</field>
+        <field name="model">qa.manufacturing.correction.request</field>
+        <field name="arch" type="xml">
+            <form string="Manufacturing Correction Request">
+                <header>
+                    <button name="action_submit" type="object" string="Submit &amp; Notify Manager"
+                            class="btn-primary" groups="rsd_production.group_production_output_coordinator,base.group_system"
+                            invisible="state != 'draft'"/>
+                    <button name="action_start_correction" type="object" string="Start Correction"
+                            class="btn-primary" groups="rsd_production.group_production_output_coordinator,base.group_system"
+                            invisible="state != 'submitted'"/>
+                    <button name="action_start_correction" type="object" string="Start Correction (Legacy)"
+                            class="btn-secondary" groups="rsd_production.group_production_output_coordinator,base.group_system"
+                            invisible="state != 'approved'"/>
+                    <button name="action_admin_override" type="object" string="Administrator Direct Override"
+                            class="btn-secondary" groups="base.group_system"
+                            invisible="state not in ('draft', 'submitted')"/>
+                    <button name="action_complete" type="object" string="Complete Correction"
+                            class="btn-primary" groups="rsd_production.group_production_output_coordinator,base.group_system"
+                            invisible="state != 'in_progress'"/>
+                    <field name="state" widget="statusbar"
+                           statusbar_visible="draft,submitted,in_progress,completed"/>
+                </header>
+                <sheet>
+                    <div class="oe_title"><h1><field name="name"/></h1></div>
+                    <group>
+                        <group string="Linked Records">
+                            <field name="deviation_id" readonly="1"/>
+                            <field name="production_id" readonly="1"/>
+                            <field name="output_form_id" readonly="1"/>
+                            <field name="company_id" groups="base.group_multi_company" readonly="1"/>
+                        </group>
+                        <group string="Request Details">
+                            <field name="correction_scope" readonly="1"/>
+                            <field name="admin_override" readonly="1"/>
+                            <field name="requested_by_id" readonly="1"/>
+                            <field name="requested_on" readonly="1"/>
+                            <div class="text-muted">Manufacturing Manager is notified on submission. Manager approval is not part of this workflow.</div>
+                        </group>
+                    </group>
+                    <group>
+                        <field name="correction_reason" readonly="state != 'draft'"
+                               placeholder="Explain why the Manufacturing Order requires correction..."/>
+                        <field name="correction_notes" readonly="state != 'in_progress'"
+                               placeholder="Record changed lots/serials and finished-product actual quantity..."/>
+                    </group>
+                    <group string="Correction Audit">
+                        <group>
+                            <field name="started_by_id" readonly="1"/>
+                            <field name="started_on" readonly="1"/>
+                        </group>
+                        <group>
+                            <field name="completed_by_id" readonly="1"/>
+                            <field name="completed_on" readonly="1"/>
+                        </group>
+                    </group>
+                </sheet>
+                <chatter/>
+            </form>
+        </field>
+    </record>
+</odoo>

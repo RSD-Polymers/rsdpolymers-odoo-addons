@@ -25,7 +25,7 @@ class MrpProduction(models.Model):
     def _compute_unloading_request_controls(self):
         active_states = ("draft", "submitted", "accepted", "modification_required")
         is_allowed = (
-            self.env.user.has_group("rsd_quality.group_unloading_request_supervisor")
+            self.env.user.has_group("rsd_production.group_unloading_request_supervisor")
             or self.env.user.has_group("base.group_system")
             or self.env.uid == SUPERUSER_ID
         )
@@ -304,7 +304,7 @@ class MrpProduction(models.Model):
     def action_create_unloading_request(self):
         self.ensure_one()
         is_admin = self.env.user.has_group("base.group_system") or self.env.uid == SUPERUSER_ID
-        is_supervisor = self.env.user.has_group("rsd_quality.group_unloading_request_supervisor")
+        is_supervisor = self.env.user.has_group("rsd_production.group_unloading_request_supervisor")
         if not (is_admin or is_supervisor):
             raise AccessError(_("Only a Production Supervisor or System Administrator can request unloading."))
         if self.is_packing_order:
@@ -326,7 +326,7 @@ class MrpProduction(models.Model):
     def action_view_unloading_requests(self):
         self.ensure_one()
         is_admin = self.env.user.has_group("base.group_system") or self.env.uid == SUPERUSER_ID
-        is_supervisor = self.env.user.has_group("rsd_quality.group_unloading_request_supervisor")
+        is_supervisor = self.env.user.has_group("rsd_production.group_unloading_request_supervisor")
         is_chemist = self.env.user.has_group("rsd_quality.group_unloading_request_chemist")
         if not (is_admin or is_supervisor or is_chemist):
             raise AccessError(_("You are not allowed to view unloading requests."))

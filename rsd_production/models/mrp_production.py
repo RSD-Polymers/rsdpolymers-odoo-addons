@@ -181,7 +181,7 @@ class MrpProduction(models.Model):
         self.invalidate_recordset(columns)
 
     def _check_production_tracking_authority(self):
-        if not (self.env.user.has_group('rsd_quality.group_unloading_request_supervisor') or self.env.user.has_group('base.group_system')):
+        if not (self.env.user.has_group('rsd_production.group_unloading_request_supervisor') or self.env.user.has_group('base.group_system')):
             from odoo.exceptions import AccessError
             raise AccessError(_('Only a Production Supervisor or System Administrator can start or end production.'))
 
@@ -278,29 +278,53 @@ class MrpProduction(models.Model):
             ('state', 'in', ('draft', 'submitted', 'approved', 'produced')),
         ])
 
+        correction_requests = {}
+        locked_mo_ids = set(locked_forms.mapped('production_id').ids)
         if locked_forms:
+            # An In Progress Manufacturing Correction Request temporarily
+            # unlocks the complete linked MO for the Production Coordinator.
+            # The helper revalidates the operator, active Output Form,
+            # open Deviation, request state, and QA Verified restriction.
+            if 'qa.manufacturing.correction.request' in self.env.registry.models:
+                correction_requests = self.env[
+                    'qa.manufacturing.correction.request'
+                ]._get_active_correction_requests(
+                    list(locked_mo_ids),
+                    user=self.env.user,
+                    correction_kind='full_mo',
+                )
+
+            correction_authorized = bool(
+                correction_requests
+                and len(correction_requests) == len(locked_mo_ids)
+            )
+
             # Permit only the QA Verified tag update from the QA verification
-            # workflow. All other MO modifications remain blocked.
+            # workflow. All other MO modifications remain blocked unless the
+            # current user has a valid In Progress full-MO correction request.
+            qa_manager_group = self.env.ref(
+                'rsd_qa_management.group_qa_manager',
+                raise_if_not_found=False
+            )
             qa_verification_tag_update = (
-                    set(vals) == {'qa_inspection_tag_ids'}
-                    and self.env.context.get('_qa_mo_verification_tag_update') is True
-                    and self.env.user.has_group('rsd_qa_management.group_qa_manager')
+                set(vals) == {'qa_inspection_tag_ids'}
+                and self.env.context.get('_qa_mo_verification_tag_update') is True
+                and bool(qa_manager_group and qa_manager_group in self.env.user.groups_id)
             )
 
             if (
-                    set(vals) - {'message_follower_ids', 'message_partner_ids'}
-                    and not qa_verification_tag_update
+                set(vals) - {'message_follower_ids', 'message_partner_ids'}
+                and not qa_verification_tag_update
             ):
-                locked_mo_ids = set(locked_forms.mapped('production_id').ids)
                 internal_completion = all(
                     mo.id not in locked_mo_ids or mo.output_form_completion_in_progress
                     for mo in self
                 )
-
-                if not internal_completion:
+                if not internal_completion and not correction_authorized:
                     raise UserError(_(
                         'This Manufacturing Order is locked because an Output Form has been created. '
-                        'Only a Manufacturing Manager can send the Output Form back to Production.'
+                        'A Production Coordinator can edit the MO and its production details only '
+                        'while a valid Manufacturing Correction Request is In Progress.'
                     ))
 
         if 'production_request_line_id' in vals:
@@ -308,7 +332,31 @@ class MrpProduction(models.Model):
                 if mo.production_request_line_id.id != vals.get('production_request_line_id') and mo.state != 'draft':
                     raise UserError(_('The Production Request Line cannot be changed after the document is confirmed.'))
         old_lines = self.mapped('production_request_line_id')
+        correction_audit = bool(
+            locked_forms and correction_requests
+            and len(correction_requests) == len(locked_mo_ids)
+        )
+        correction_fields = sorted(
+            set(vals) - {'message_follower_ids', 'message_partner_ids'}
+        )
         res = super().write(vals)
+        if correction_audit:
+            for mo in self.filtered(lambda item: item.id in locked_mo_ids):
+                request = correction_requests.get(mo.id)
+                if not request:
+                    raise UserError(_(
+                        'The correction audit could not identify the validated active request for %s. '
+                        'No correction may proceed.'
+                    ) % mo.display_name)
+                mo.message_post(body=_(
+                    'Manufacturing Correction: MO details updated by %(user)s. '
+                    'Fields updated: %(fields)s. Correction Request: %(request)s | Deviation: %(deviation)s'
+                ) % {
+                    'user': self.env.user.display_name,
+                    'fields': ', '.join(correction_fields) or _('No business fields'),
+                    'request': request.name,
+                    'deviation': request.deviation_id.name,
+                })
         affected_lines = old_lines | self.mapped('production_request_line_id')
         if affected_lines:
             affected_lines.mapped('request_id')._sync_state_from_lines()
@@ -363,9 +411,25 @@ class MrpProduction(models.Model):
     @api.depends('state', 'product_qty', 'qty_producing', 'rm_issue_status', 'rm_issue_requirement', 'is_packing_order', 'move_raw_ids', 'move_raw_ids.product_id', 'move_raw_ids.state')
     def _compute_show_produce(self):
         super()._compute_show_produce()
+
+        # A Manufacturing Order may be edited during an active correction, but
+        # it must not be produced until the coordinator completes that request.
+        active_correction_mo_ids = set()
+        if 'qa.manufacturing.correction.request' in self.env.registry.models:
+            active_requests = self.env['qa.manufacturing.correction.request'].sudo().search([
+                ('production_id', 'in', self.ids),
+                ('state', '=', 'in_progress'),
+            ])
+            active_correction_mo_ids = set(active_requests.mapped('production_id').ids)
+
         for production in self:
             # If every component is FG Un-Pack, RM Issue is not required for this MO.
             if not production.is_packing_order and production.rm_issue_status != 'issued' and not production.rm_issue_not_required:
+                production.show_produce = False
+                production.show_produce_all = False
+
+            # Hide both Produce / Produce All while the correction is In Progress.
+            if production.id in active_correction_mo_ids:
                 production.show_produce = False
                 production.show_produce_all = False
 
@@ -417,7 +481,7 @@ class MrpProduction(models.Model):
     # RM ISSUE REQUEST (Production → Store)
     # -----------------------------------------------------
 
-    @api.depends('state', 'qc_unloading_approved', 'is_packing_order')
+    @api.depends('state', 'is_packing_order')
     @api.depends_context('uid')
     def _compute_output_form_button_visibility(self):
         for mo in self:
@@ -429,7 +493,7 @@ class MrpProduction(models.Model):
             # The existing Unloading acceptance remains required.
             mo.show_create_output_form_button = bool(
                 not mo.is_packing_order and valid_state and not active_form
-                and mo.qc_unloading_approved
+                and getattr(mo, 'qc_unloading_approved', False)
             )
 
     def _compute_output_form_count(self):
@@ -461,7 +525,7 @@ class MrpProduction(models.Model):
             raise UserError(_('Output Forms are not required for Packing Instructions.'))
         if self.state not in ('confirmed', 'progress', 'to_close'):
             raise UserError(_('Only confirmed, in-progress or To Close Manufacturing Orders can have an Output Form.'))
-        if not self.qc_unloading_approved:
+        if not getattr(self, 'qc_unloading_approved', False):
             raise UserError(_('The existing Unloading Request must be accepted before creating or submitting the Output Form.'))
         return True
 
@@ -500,7 +564,9 @@ class MrpProduction(models.Model):
             ('state', 'in', ('confirmed', 'progress', 'to_close')),
             ('is_packing_order', '=', False),
         ])
-        eligible = candidates.filtered(lambda mo: mo.qc_unloading_approved)
+        eligible = candidates.filtered(
+            lambda mo: getattr(mo, 'qc_unloading_approved', False)
+        )
         active_forms = self.env['production.output.form'].sudo().search([
             ('production_id', 'in', eligible.ids), ('state', '!=', 'cancelled'),
         ])
@@ -522,7 +588,7 @@ class MrpProduction(models.Model):
                 issues.append(_('Performance Test: %s') % dict(self._fields['qc_performance_state'].selection).get(self.qc_performance_state, self.qc_performance_state))
             if self.qc_internal_coa_state not in ('passed', 'not_required'):
                 issues.append(_('Internal COA: %s') % dict(self._fields['qc_internal_coa_state'].selection).get(self.qc_internal_coa_state, self.qc_internal_coa_state))
-            if not self.qc_unloading_approved:
+            if not getattr(self, 'qc_unloading_approved', False):
                 issues.append(_('Unloading Request is not accepted'))
         checks = self.sudo().qc_quality_check_ids
         if checks and any(check.quality_request_status != 'requested' for check in checks):
@@ -532,6 +598,21 @@ class MrpProduction(models.Model):
         return True
 
     def button_mark_done(self):
+        # A correction request grants temporary edit access only. It must not
+        # permit production completion until the request is completed/rejected.
+        normal_orders = self.filtered(lambda mo: not mo.is_packing_order)
+        if normal_orders and 'qa.manufacturing.correction.request' in self.env.registry.models:
+            active_corrections = self.env['qa.manufacturing.correction.request'].sudo().search([
+                ('production_id', 'in', normal_orders.ids),
+                ('state', '=', 'in_progress'),
+            ])
+            if active_corrections:
+                refs = ', '.join(active_corrections.mapped('name'))
+                raise UserError(_(
+                    'Production is blocked while a Manufacturing Correction Request is In Progress (%s). '
+                    'Save the required MO corrections, complete the Correction Request, and then use Produce All.'
+                ) % refs)
+
         # Packing Instructions follow the standard MRP completion flow. They do
         # not require an Output Form, Unloading approval or Performance Test.
         packing_orders = self.filtered(lambda mo: mo.is_packing_order)
@@ -549,7 +630,7 @@ class MrpProduction(models.Model):
             form = output_forms.filtered(lambda item: item.production_id == mo)[:1]
             if not form or form.state != 'approved':
                 raise UserError(_('An approved Output Form is required before Produce All.'))
-            if not (self.env.user.has_group('rsd_quality.group_unloading_request_supervisor') or self.env.user.has_group('base.group_system')):
+            if not (self.env.user.has_group('rsd_production.group_unloading_request_supervisor') or self.env.user.has_group('base.group_system')):
                 raise UserError(_('Only an authorised Production Supervisor can use Produce All after Output Form approval.'))
             mo._check_output_form_eligibility()
             mo._check_output_form_qa_gates()
@@ -641,18 +722,6 @@ class MrpProduction(models.Model):
         if len(issues) == 1:
             return {'type': 'ir.actions.act_window', 'name': _('RM Issue'), 'res_model': 'rm.issue', 'view_mode': 'form', 'res_id': issues.id, 'target': 'current'}
         return {'type': 'ir.actions.act_window', 'name': _('RM Issues'), 'res_model': 'rm.issue', 'view_mode': 'list,form', 'domain': [('mo_id', '=', self.id)], 'target': 'current'}
-
-    # Preserve the Unloading workflow; when RM Issue is explicitly Not Required, bypass only that prerequisite.
-    @api.depends("unloading_request_ids.state", "rm_issue_status", "rm_issue_requirement", "rm_issue_not_required", "is_packing_order", "state")
-    @api.depends_context("uid")
-    def _compute_unloading_request_controls(self):
-        super()._compute_unloading_request_controls()
-        for production in self:
-            production.show_request_unloading_button = bool(
-                production.show_request_unloading_button
-                and not production.is_packing_order
-                and (production.rm_issue_status == 'issued' or production.rm_issue_not_required)
-            )
 
     def action_create_unloading_request(self):
         self.ensure_one()

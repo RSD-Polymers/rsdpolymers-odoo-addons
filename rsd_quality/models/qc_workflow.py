@@ -85,7 +85,7 @@ class RSDQualityStageTest(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        if not (self.env.user.has_group('rsd_quality.group_application_test_user') or self.env.user.has_group('rsd_quality.group_unloading_request_supervisor') or self.env.user.has_group('base.group_system')):
+        if not (self.env.user.has_group('rsd_quality.group_application_test_user') or self.env.user.has_group('rsd_production.group_unloading_request_supervisor') or self.env.user.has_group('base.group_system')):
             raise AccessError(_('Only an Application Test User, Production Supervisor or System Administrator can create a Performance Test.'))
         for vals in vals_list:
             if vals.get('test_kind') not in ('performance', 'internal_coa'):

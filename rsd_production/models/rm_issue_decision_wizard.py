@@ -16,7 +16,7 @@ class MrpProductionRmIssueDecisionWizard(models.TransientModel):
     def action_confirm(self):
         self.ensure_one()
         if not (
-            self.env.user.has_group('rsd_quality.group_unloading_request_supervisor')
+            self.env.user.has_group('rsd_production.group_unloading_request_supervisor')
             or self.env.user.has_group('mrp.group_mrp_user')
             or self.env.user.has_group('base.group_system')
         ):

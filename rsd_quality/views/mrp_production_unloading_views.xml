@@ -12,7 +12,7 @@
                         type="object"
                         string="Request Unloading"
                         class="btn-primary"
-                        groups="rsd_quality.group_unloading_request_supervisor,base.group_system"
+                        groups="rsd_production.group_unloading_request_supervisor,base.group_system"
                         invisible="is_packing_order or not show_request_unloading_button"/>
             </xpath>
             <xpath expr="//header" position="inside">
@@ -27,7 +27,7 @@
                         type="object"
                         class="oe_stat_button"
                         icon="fa-flask"
-                        groups="rsd_quality.group_unloading_request_supervisor,base.group_system,rsd_quality.group_unloading_request_chemist"
+                        groups="rsd_production.group_unloading_request_supervisor,base.group_system,rsd_quality.group_unloading_request_chemist"
                         invisible="is_packing_order or unloading_request_count == 0">
                     <field name="unloading_request_count" widget="statinfo" string="Unloading Request"/>
                 </button>

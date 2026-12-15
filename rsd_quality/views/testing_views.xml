@@ -73,7 +73,7 @@
         <field name="res_model">rsd.quality.sample.test</field>
         <field name="view_mode">list,form</field>
     </record>
-    <menuitem id="sample_test_menu" name="Sample Tests" parent="quality_control.menu_quality_control" action="sample_test_action" sequence="50" groups="rsd_quality.group_quality_test_user,rsd_quality.group_unloading_request_supervisor,rsd_qa_management.group_qa_officer,base.group_system"/>
+    <menuitem id="sample_test_menu" name="Sample Tests" parent="quality_control.menu_quality_control" action="sample_test_action" sequence="50" groups="rsd_quality.group_quality_test_user,rsd_production.group_unloading_request_supervisor,rsd_qa_management.group_qa_officer,base.group_system"/>
 
     <!-- Application Test -->
     <record id="application_test_view_list" model="ir.ui.view">

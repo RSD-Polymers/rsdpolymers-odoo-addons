@@ -17,7 +17,7 @@
             <form string="MO Inspection">
                 <header>
                     <button name="action_start_review" type="object" string="Start Review" class="btn-primary" invisible="state not in ('pending', 'rework')"/>
-                    <button name="action_create_deviation" type="object" string="Create Deviation" class="btn-secondary" invisible="state == 'verified'"/>
+                    <button name="action_create_deviation" type="object" string="Create Deviation" class="btn-secondary" groups="rsd_qa_management.group_qa_officer,base.group_system" invisible="state == 'verified'"/>
                     <button name="action_verify" type="object" string="QA Verify" class="btn-primary" invisible="state != 'under_review'" groups="rsd_qa_management.group_qa_manager"/>
                     <button name="action_reject" type="object" string="Reject" invisible="state != 'under_review'" groups="rsd_qa_management.group_qa_officer,base.group_system"/>
                     <button name="action_request_rework" type="object" string="Request Rework" invisible="state != 'under_review'" groups="rsd_qa_management.group_qa_officer,base.group_system"/>
@@ -78,6 +78,7 @@
             <form string="QA Deviation">
                 <header>
                     <button name="action_submit" type="object" string="Submit" class="btn-primary" invisible="state != 'draft'"/>
+                    <button name="action_create_correction_request" type="object" string="Create Correction Request" class="btn-secondary" groups="rsd_production.group_production_output_coordinator,base.group_system" invisible="state not in ('submitted', 'investigation', 'action_required')"/>
                     <button name="action_start_investigation" type="object" string="Start Investigation" invisible="state != 'submitted'"/>
                     <button name="action_request_action" type="object" string="Action Required" invisible="state != 'investigation'"/>
                     <button name="action_approve" type="object" string="Approve" class="btn-primary" invisible="state not in ('investigation', 'action_required', 'submitted')" groups="rsd_qa_management.group_qa_officer,base.group_system"/>
@@ -86,19 +87,23 @@
                     <field name="state" widget="statusbar" statusbar_visible="draft,submitted,investigation,action_required,approved,closed"/>
                 </header>
                 <sheet>
-                    <div class="row" style="align-items:center;">
-                        <div class="col-9 oe_title"><h1><field name="name"/></h1></div>
-                        <div class="col-3 text-end" invisible="state != 'verified'">
-                            <img src="/rsd_qa_management/static/description/icon.png" alt="Quality Assurance Verified" style="width: 150px; max-width: 100%; height: auto;"/>
-                        </div>
-                    </div>
+                    <div class="oe_title"><h1><field name="name"/></h1></div>
                     <group>
                         <group><field name="deviation_type"/><field name="production_id"/><field name="inspection_id"/><field name="product_id"/><field name="lot_id"/></group>
                         <group><field name="date_reported"/><field name="reported_by_id"/><field name="company_id" groups="base.group_multi_company"/><field name="approved_by_id"/><field name="approved_on"/><field name="closed_by_id"/><field name="closed_on"/></group>
                     </group>
                     <notebook>
                         <page string="Deviation Details"><field name="description"/><field name="justification"/><field name="impact_assessment"/></page>
+                        <page string="Manufacturing Correction">
+                            <div class="text-muted">QA records the correction instruction in the Corrective Action field under Investigation and Actions. The Production Co-Ordinator starts the linked Manufacturing Correction Request. While the request is In Progress, only the MO Producing Lot can be changed; all other MO and stock operation data remain locked.</div>
+                        </page>
                         <page string="Investigation and Actions"><field name="investigation"/><field name="corrective_action"/><field name="preventive_action"/><field name="qa_remarks"/></page>
+                        <page string="Manufacturing Corrections">
+                            <field name="correction_request_count" invisible="1"/>
+                            <field name="correction_request_ids" readonly="1">
+                                <list><field name="name"/><field name="production_id"/><field name="output_form_id"/><field name="requested_by_id"/><field name="state" widget="badge"/></list>
+                            </field>
+                        </page>
                     </notebook>
                 </sheet><chatter/>
             </form>
@@ -106,6 +111,7 @@
     </record>
     <record id="action_qa_mo_inspection" model="ir.actions.act_window"><field name="name">MO Inspection</field><field name="res_model">qa.manufacturing.inspection</field><field name="view_mode">list,form</field></record>
     <record id="action_qa_planned_deviation" model="ir.actions.act_window"><field name="name">Planned Deviation</field><field name="res_model">qa.deviation</field><field name="view_mode">list,form</field><field name="domain">[('deviation_type','=','planned')]</field><field name="context">{'default_deviation_type':'planned'}</field></record>
+    <record id="action_qa_in_process_deviation" model="ir.actions.act_window"><field name="name">In-Process Deviation</field><field name="res_model">qa.deviation</field><field name="view_mode">list,form</field><field name="domain">[('deviation_type','=','in_process')]</field><field name="context">{'default_deviation_type':'in_process'}</field></record>
     <record id="action_qa_post_process_deviation" model="ir.actions.act_window"><field name="name">Post-Process Deviation</field><field name="res_model">qa.deviation</field><field name="view_mode">list,form</field><field name="domain">[('deviation_type','=','post_process')]</field><field name="context">{'default_deviation_type':'post_process'}</field></record>
     <record id="action_qa_all_deviations" model="ir.actions.act_window"><field name="name">All Deviations</field><field name="res_model">qa.deviation</field><field name="view_mode">list,form</field></record>
 </odoo>

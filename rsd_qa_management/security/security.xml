@@ -65,4 +65,13 @@
         <field name="groups" eval="[(4, ref('rsd_qa_management.group_qa_officer')), (4, ref('base.group_system'))]"/>
         <field name="domain_force">[(1, '=', 1)]</field>
     </record>
+
+    <record id="rule_qa_manufacturing_correction_request_company" model="ir.rule">
+        <field name="name">Manufacturing Correction Requests: allowed companies</field>
+        <field name="model_id" ref="model_qa_manufacturing_correction_request"/>
+        <field name="groups" eval="[(4, ref('rsd_production.group_production_output_coordinator')), (4, ref('mrp.group_mrp_manager')), (4, ref('rsd_qa_management.group_qa_officer')), (4, ref('base.group_system'))]"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+
+
 </odoo>

@@ -29,7 +29,6 @@ class ProductionOutputForm(models.Model):
         ('pending', 'Decision Pending'), ('required', 'Performance Request Required'),
         ('not_required', 'Performance Request Not Required'),
     ], default='pending', readonly=True, copy=False, tracking=True)
-    performance_test_id = fields.Many2one('rsd.quality.stage.test', string='Performance Test', readonly=True, copy=False, tracking=True)
     performance_decided_by = fields.Many2one('res.users', readonly=True, copy=False)
     performance_decided_on = fields.Datetime(readonly=True, copy=False)
     variance_tracking_enabled = fields.Boolean(readonly=True)
@@ -76,7 +75,7 @@ class ProductionOutputForm(models.Model):
 
     @api.model_create_multi
     def create(self, vals_list):
-        if not (self.env.user.has_group('rsd_quality.group_unloading_request_supervisor') or self.env.user.has_group('base.group_system')):
+        if not (self.env.user.has_group('rsd_production.group_unloading_request_supervisor') or self.env.user.has_group('base.group_system')):
             raise AccessError(_('Only Production Supervisors can create Output Forms.'))
         processed_production_ids = set()
         for vals in vals_list:
@@ -328,11 +327,11 @@ class ProductionOutputForm(models.Model):
         }
 
     def _check_coordinator(self):
-        if not (self.env.user.has_group('rsd_quality.group_unloading_request_supervisor') or self.env.user.has_group('base.group_system')):
+        if not (self.env.user.has_group('rsd_production.group_unloading_request_supervisor') or self.env.user.has_group('base.group_system')):
             raise AccessError(_('Only Production Supervisors can prepare Output Forms.'))
 
     def write(self, vals):
-        supervisor_or_admin = self.env.user.has_group('rsd_quality.group_unloading_request_supervisor') or self.env.user.has_group('base.group_system')
+        supervisor_or_admin = self.env.user.has_group('rsd_production.group_unloading_request_supervisor') or self.env.user.has_group('base.group_system')
         coordinator = self.env.user.has_group('rsd_production.group_production_output_coordinator')
         workflow_only = {'state', 'approved_by', 'approved_on', 'produced_on', 'submitted_by', 'submitted_on', 'return_reason', 'returned_by', 'returned_on'}
         if not supervisor_or_admin and not coordinator:
@@ -454,7 +453,7 @@ class ProductionOutputForm(models.Model):
 
     def action_create_surplus_return_transfer(self):
         self.ensure_one()
-        if not (self.env.user.has_group('rsd_quality.group_unloading_request_supervisor') or self.env.user.has_group('base.group_system')):
+        if not (self.env.user.has_group('rsd_production.group_unloading_request_supervisor') or self.env.user.has_group('base.group_system')):
             raise AccessError(_('Only a Production Supervisor or System Administrator can create the surplus return transfer.'))
         if self.state not in ('draft', 'rejected', 'returned'):
             raise UserError(_('Surplus material must be returned before the Output Form is submitted.'))
@@ -562,7 +561,7 @@ class ProductionOutputForm(models.Model):
 
     def action_request_performance_test(self):
         self.ensure_one()
-        if not (self.env.user.has_group('rsd_quality.group_unloading_request_supervisor') or self.env.user.has_group('base.group_system')):
+        if not (self.env.user.has_group('rsd_production.group_unloading_request_supervisor') or self.env.user.has_group('base.group_system')):
             raise AccessError(_('Only a Production Supervisor or System Administrator can request a Performance Test.'))
         if self.state not in ('submitted', 'approved', 'produced'):
             raise UserError(_('A Performance Request can only be made after the Output Form is submitted.'))
@@ -601,7 +600,7 @@ class ProductionOutputForm(models.Model):
 
     def action_skip_performance_test(self):
         self.ensure_one()
-        if not (self.env.user.has_group('rsd_quality.group_unloading_request_supervisor') or self.env.user.has_group('base.group_system')):
+        if not (self.env.user.has_group('rsd_production.group_unloading_request_supervisor') or self.env.user.has_group('base.group_system')):
             raise AccessError(_('Only a Production Supervisor or System Administrator can decide to skip the Performance Test.'))
         if self.state not in ('submitted', 'approved', 'produced'):
             raise UserError(_('The Performance Request decision is available only after Output Form submission.'))
@@ -653,9 +652,12 @@ class ProductionOutputForm(models.Model):
         )
         if requested_checks:
             raise UserError(_('This Output Form cannot be sent back after the Quality Request has been submitted. Follow the QA workflow for any required correction.'))
-        inspection = self.env['qa.manufacturing.inspection'].sudo().search(
-            [('production_id', '=', self.production_id.id)], limit=1
-        )
+        inspection = False
+
+        if 'qa.manufacturing.inspection' in self.env.registry.models:
+            inspection = self.env['qa.manufacturing.inspection'].sudo().search(
+                [('production_id', '=', self.production_id.id)], limit=1
+            )
         # QA must not have started its post-production review. Pending is the
         # only safe state; rejected/rework/under_review/verified mean QA engaged.
         if inspection and inspection.state != 'pending':
@@ -674,7 +676,7 @@ class ProductionOutputForm(models.Model):
 
     def _mark_produced_after_completion(self):
         """Internal completion hook called only after standard MO completion."""
-        if not (self.env.user.has_group('rsd_quality.group_unloading_request_supervisor') or self.env.user.has_group('base.group_system')):
+        if not (self.env.user.has_group('rsd_production.group_unloading_request_supervisor') or self.env.user.has_group('base.group_system')):
             raise AccessError(_('Only an authorised Production Supervisor or System Administrator can finalize an Output Form.'))
         for rec in self:
             if rec.state != 'approved' or rec.production_id.state != 'done':
@@ -927,9 +929,12 @@ class ProductionOutputFormReturnWizard(models.TransientModel):
             raise UserError(_('Only Submitted or Approved Output Forms can be sent back.'))
         if form.production_id.state == 'done':
             raise UserError(_('A produced Manufacturing Order cannot be sent back.'))
-        inspection = self.env['qa.manufacturing.inspection'].sudo().search(
-            [('production_id', '=', form.production_id.id)], limit=1
-        )
+        inspection = False
+
+        if 'qa.manufacturing.inspection' in self.env.registry.models:
+            inspection = self.env['qa.manufacturing.inspection'].sudo().search(
+                [('production_id', '=', form.production_id.id)], limit=1
+            )
         if inspection and inspection.state != 'pending':
             raise UserError(_(
                 'QA Inspection has already moved to %s. The Output Form cannot be sent back.'

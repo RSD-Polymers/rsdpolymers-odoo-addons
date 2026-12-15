@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_production_output_form_performance_test" model="ir.ui.view">
+        <field name="name">production.output.form.performance.test</field>
+        <field name="model">production.output.form</field>
+        <field name="inherit_id" ref="rsd_production.view_production_output_form_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='performance_decision']" position="after">
+                <field name="performance_test_id" readonly="1"/>
+            </xpath>
+        </field>
+    </record>
+</odoo>

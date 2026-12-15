@@ -88,8 +88,8 @@
 
             </xpath>
             <xpath expr="//header" position="inside">
-                <button name="action_start_production_tracking" type="object" string="Start Production" class="btn-primary" groups="rsd_quality.group_unloading_request_supervisor,base.group_system" invisible="is_packing_order or production_tracking_state != 'not_started' or state not in ('confirmed','progress','to_close') or (rm_issue_status != 'issued' and not rm_issue_not_required and (rm_issue_requirement == 'pending' or rm_issue_requirement == 'required'))"/>
-                <button name="action_end_production_tracking" type="object" string="End Production" class="btn-secondary" groups="rsd_quality.group_unloading_request_supervisor,base.group_system" invisible="1"/>
+                <button name="action_start_production_tracking" type="object" string="Start Production" class="btn-primary" groups="rsd_production.group_unloading_request_supervisor,base.group_system" invisible="is_packing_order or production_tracking_state != 'not_started' or state not in ('confirmed','progress','to_close') or (rm_issue_status != 'issued' and not rm_issue_not_required and (rm_issue_requirement == 'pending' or rm_issue_requirement == 'required'))"/>
+                <button name="action_end_production_tracking" type="object" string="End Production" class="btn-secondary" groups="rsd_production.group_unloading_request_supervisor,base.group_system" invisible="1"/>
 
                 <button name="%(rsd_production.action_mo_finished_label)d"
                         type="action"
@@ -101,7 +101,7 @@
                         string="Set RM Issue Requirement"
                         type="object"
                         class="btn-primary"
-                        groups="mrp.group_mrp_user,rsd_quality.group_unloading_request_supervisor,base.group_system"
+                        groups="mrp.group_mrp_user,rsd_production.group_unloading_request_supervisor,base.group_system"
                         invisible="is_packing_order or state not in ('confirmed','progress','to_close') or rm_issue_requirement != 'pending'"/>
                 <button name="action_request_rm_issue"
                         string="RM Issue Request"

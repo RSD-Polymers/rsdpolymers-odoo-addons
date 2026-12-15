@@ -1,5 +1,5 @@
 from odoo import api, fields, models, _
-from odoo.exceptions import UserError, ValidationError
+from odoo.exceptions import AccessError, UserError, ValidationError
 
 
 # Object identity cannot be reproduced by an RPC client through a JSON context.
@@ -164,6 +164,14 @@ class QAManufacturingInspection(models.Model):
 
     def action_create_deviation(self):
         self.ensure_one()
+        self._check_qa_officer()
+        mo_state = self.production_id.state
+        if mo_state in ('progress', 'to_close') or self.production_id.production_tracking_state == 'in_progress':
+            default_deviation_type = 'in_process'
+        elif mo_state in ('draft', 'confirmed'):
+            default_deviation_type = 'planned'
+        else:
+            default_deviation_type = 'post_process'
         return {
             'type': 'ir.actions.act_window',
             'name': _('Create Deviation'),
@@ -176,6 +184,7 @@ class QAManufacturingInspection(models.Model):
                 'default_product_id': self.product_id.id,
                 'default_lot_id': self.lot_id.id,
                 'default_company_id': self.company_id.id,
+                'default_deviation_type': default_deviation_type,
             },
         }
 
@@ -256,7 +265,6 @@ class QAManufacturingInspection(models.Model):
 
     def action_reject(self):
         self._check_qa_officer()
-        self._check_qa_officer()
         for rec in self:
             if rec.state != 'under_review':
                 raise UserError(_('Only an inspection Under Review can be rejected.'))
@@ -292,6 +300,7 @@ class QAManufacturingDeviation(models.Model):
     )
     deviation_type = fields.Selection([
         ('planned', 'Planned Deviation'),
+        ('in_process', 'In-Process Deviation'),
         ('post_process', 'Post-Process Deviation'),
     ], required=True, default='post_process', tracking=True)
     inspection_id = fields.Many2one(
@@ -319,7 +328,7 @@ class QAManufacturingDeviation(models.Model):
     justification = fields.Text(string='Justification / Reason')
     impact_assessment = fields.Text(string='Quality / Product Impact Assessment')
     investigation = fields.Text(string='Investigation')
-    corrective_action = fields.Text(string='Corrective Action')
+    corrective_action = fields.Text(string='QA Correction Note / Corrective Action')
     preventive_action = fields.Text(string='Preventive Action')
     qa_remarks = fields.Text(string='QA Remarks')
     state = fields.Selection([
@@ -335,6 +344,16 @@ class QAManufacturingDeviation(models.Model):
     approved_on = fields.Datetime(readonly=True, tracking=True)
     closed_by_id = fields.Many2one('res.users', readonly=True, tracking=True)
     closed_on = fields.Datetime(readonly=True, tracking=True)
+    correction_request_ids = fields.One2many(
+        'qa.manufacturing.correction.request', 'deviation_id',
+        string='Manufacturing Correction Requests',
+    )
+    correction_request_count = fields.Integer(compute='_compute_correction_request_count')
+
+    @api.depends('correction_request_ids')
+    def _compute_correction_request_count(self):
+        for rec in self:
+            rec.correction_request_count = len(rec.correction_request_ids)
 
     def _check_qa_officer(self):
         if not (
@@ -378,11 +397,15 @@ class QAManufacturingDeviation(models.Model):
                         vals['inspection_id'] = inspection.id
 
             self._validate_link_values(vals, production=production, inspection=inspection)
-            if vals.get('deviation_type', 'post_process') == 'planned' and production \
-                    and production.state not in ('draft', 'confirmed'):
-                raise UserError(_(
-                    'A Planned Deviation must be created before production starts.'
-                ))
+            deviation_type = vals.get('deviation_type', 'post_process')
+            if deviation_type == 'planned' and production and production.state not in ('draft', 'confirmed'):
+                raise UserError(_('A Planned Deviation must be created before production starts.'))
+            production_is_in_process = bool(
+                production and (production.state in ('progress', 'to_close')
+                                or production.production_tracking_state == 'in_progress')
+            )
+            if deviation_type == 'in_process' and production and not production_is_in_process:
+                raise UserError(_('An In-Process Deviation can be created only while the Manufacturing Order is in production or production tracking is active.'))
 
         return super().create(vals_list)
 
@@ -436,11 +459,16 @@ class QAManufacturingDeviation(models.Model):
                 resulting_values, production=production, inspection=inspection
             )
 
-            deviation_type = vals.get('deviation_type', rec.deviation_type)
-            if deviation_type == 'planned' and production.state not in ('draft', 'confirmed'):
-                raise UserError(_(
-                    'A Planned Deviation must be created or changed before production starts.'
-                ))
+            if 'deviation_type' in vals:
+                deviation_type = vals['deviation_type']
+                if deviation_type == 'planned' and production.state not in ('draft', 'confirmed'):
+                    raise UserError(_('A Planned Deviation must be selected before production starts.'))
+                production_is_in_process = (
+                    production.state in ('progress', 'to_close')
+                    or production.production_tracking_state == 'in_progress'
+                )
+                if deviation_type == 'in_process' and not production_is_in_process:
+                    raise UserError(_('An In-Process Deviation must be selected while the Manufacturing Order is in production or production tracking is active.'))
         return super().write(vals)
 
     def _write_deviation_transition(self, vals):
@@ -493,22 +521,69 @@ class QAManufacturingDeviation(models.Model):
                 if rec.production_id.state not in ('draft', 'confirmed'):
                     raise UserError(_(
                         'A Planned Deviation must be submitted before production starts. '
-                        'Use Post-Process Deviation for an issue identified after production '
+                        'Use In-Process Deviation for an issue identified after production '
                         'has started.'
                     ))
                 if not rec.justification:
                     raise UserError(_(
                         'A Planned Deviation requires a justification before submission.'
                     ))
+            elif rec.deviation_type == 'in_process':
+                production_is_in_process = (
+                    rec.production_id.state in ('progress', 'to_close')
+                    or rec.production_id.production_tracking_state == 'in_progress'
+                )
+                if not production_is_in_process:
+                    raise UserError(_('An In-Process Deviation can only be submitted while the Manufacturing Order is in production or production tracking is active.'))
             elif rec.deviation_type == 'post_process':
                 if rec.production_id.state != 'done':
-                    raise UserError(_(
-                        'A Post-Process Deviation can only be submitted after the '
-                        'Manufacturing Order is Done.'
-                    ))
+                    raise UserError(_('A Post-Process Deviation can only be submitted after the Manufacturing Order is Done.'))
 
             rec._write_deviation_transition({'state': 'submitted'})
         return True
+
+    def action_create_correction_request(self):
+        self.ensure_one()
+        if not (
+            self.env.user.has_group('rsd_production.group_production_output_coordinator')
+            or self.env.user.has_group('base.group_system')
+        ):
+            raise AccessError(_('Only a Production Co-Ordinator or System Administrator can create a Manufacturing Correction Request.'))
+        if self.state not in ('submitted', 'investigation', 'action_required'):
+            raise UserError(_('A correction request can be created immediately after the Deviation is submitted.'))
+        if self.production_id.state in ('done', 'cancel'):
+            raise UserError(_('A Manufacturing Correction Request cannot be created for a Done or Cancelled Manufacturing Order.'))
+        qa_correction_note = (self.corrective_action or '').strip()
+        if not qa_correction_note:
+            raise UserError(_('QA must enter the QA Correction Note / Corrective Action before the Coordinator creates a Manufacturing Correction Request.'))
+        active_request = self.env['qa.manufacturing.correction.request'].search_count([
+            ('deviation_id', '=', self.id),
+            ('state', 'in', ('draft', 'submitted', 'approved', 'in_progress')),
+        ])
+        if active_request:
+            raise UserError(_('An active Manufacturing Correction Request already exists for this Deviation.'))
+
+        correction_request_model = self.env['qa.manufacturing.correction.request']
+        output_form = correction_request_model._get_correctable_output_form(self.production_id)
+        if not output_form:
+            raise UserError(_(
+                'No active Output Form in Draft, Submitted or Approved state was found for %s. '
+                'Please check the Output Form before creating a Correction Request.'
+            ) % self.production_id.display_name)
+
+        return {
+            'type': 'ir.actions.act_window',
+            'name': _('Manufacturing Correction Request'),
+            'res_model': 'qa.manufacturing.correction.request',
+            'view_mode': 'form',
+            'target': 'current',
+            'context': {
+                'default_deviation_id': self.id,
+                'default_production_id': self.production_id.id,
+                'default_output_form_id': output_form.id,
+                'default_correction_reason': qa_correction_note,
+            },
+        }
 
     def action_start_investigation(self):
         self._check_qa_officer()
@@ -561,6 +636,7 @@ class QAManufacturingDeviation(models.Model):
         return True
 
     def action_reject(self):
+        self._check_qa_officer()
         for rec in self:
             if rec.state not in ('draft', 'submitted', 'investigation', 'action_required'):
                 raise UserError(_(

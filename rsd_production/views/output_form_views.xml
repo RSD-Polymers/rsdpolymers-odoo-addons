@@ -106,33 +106,33 @@
                             type="object"
                             string="Submit to Production Co-Ordinator"
                             class="btn-primary"
-                            groups="rsd_quality.group_unloading_request_supervisor,base.group_system"
+                            groups="rsd_production.group_unloading_request_supervisor,base.group_system"
                             invisible="state not in ('draft','rejected','returned')"/>
 
                     <button name="action_refresh_surplus_lot_lines"
                             type="object"
                             string="Refresh MO Lots"
                             class="btn-secondary"
-                            groups="rsd_quality.group_unloading_request_supervisor,base.group_system"
+                            groups="rsd_production.group_unloading_request_supervisor,base.group_system"
                             invisible="state not in ('draft','rejected','returned') or (return_picking_id and return_transfer_status != 'cancelled')"/>
 
                     <button name="action_create_surplus_return_transfer"
                             type="object"
                             string="Return Surplus Materials"
                             class="btn-secondary"
-                            groups="rsd_quality.group_unloading_request_supervisor,base.group_system"
+                            groups="rsd_production.group_unloading_request_supervisor,base.group_system"
                             invisible="state not in ('draft','rejected','returned') or (return_picking_id and return_transfer_status != 'cancelled')"/>
                     <button name="action_request_performance_test"
                             type="object"
                             string="Request Performance Test"
                             class="btn-primary"
-                            groups="rsd_quality.group_unloading_request_supervisor,base.group_system"
+                            groups="rsd_production.group_unloading_request_supervisor,base.group_system"
                             invisible="state not in ('submitted','approved','produced') or performance_decision != 'pending'"/>
                     <button name="action_skip_performance_test"
                             type="object"
                             string="Skip Performance Test"
                             class="btn-secondary"
-                            groups="rsd_quality.group_unloading_request_supervisor,base.group_system"
+                            groups="rsd_production.group_unloading_request_supervisor,base.group_system"
                             invisible="state not in ('submitted','approved','produced') or performance_decision != 'pending'"/>
                     <button name="action_approve"
                             type="object"
@@ -157,13 +157,13 @@
                     <button name="action_refresh_snapshot"
                             type="object"
                             string="Refresh MO Snapshot"
-                            groups="rsd_quality.group_unloading_request_supervisor,base.group_system"
+                            groups="rsd_production.group_unloading_request_supervisor,base.group_system"
                             invisible="state not in ('draft','rejected','returned')"/>
 
                     <button name="action_cancel"
                             type="object"
                             string="Cancel"
-                            groups="rsd_quality.group_unloading_request_supervisor,base.group_system"
+                            groups="rsd_production.group_unloading_request_supervisor,base.group_system"
                             invisible="state not in ('draft','rejected','returned')"/>
 
                     <field name="state"
@@ -195,7 +195,6 @@
                             <field name="return_picking_id" readonly="1"/>
                             <field name="return_transfer_status" readonly="1"/>
                             <field name="performance_decision" readonly="1"/>
-                            <field name="performance_test_id" readonly="1"/>
                             <field name="variance_tracking_enabled" invisible="1"/>
                         </group>
                     </group>

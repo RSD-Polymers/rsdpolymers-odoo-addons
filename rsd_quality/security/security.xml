@@ -1,11 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
-    <!-- Dedicated roles for the QC-owned unloading request workflow. -->
-    <record id="group_unloading_request_supervisor" model="res.groups">
-        <field name="name">Production Supervisor (Test Requests)</field>
-        <field name="category_id" ref="base.module_category_manufacturing"/>
-        <field name="implied_ids" eval="[(4, ref('quality.group_quality_user'))]"/>
-    </record>
+    <!-- Production Supervisor group is owned by rsd_production. -->
 
     <record id="group_unloading_request_chemist" model="res.groups">
         <field name="name">Production Chemist (Unloading Requests)</field>
@@ -23,7 +18,7 @@
     <record id="rule_quality_unloading_request_company" model="ir.rule">
         <field name="name">Unloading Requests: allowed companies</field>
         <field name="model_id" ref="model_rsd_quality_unloading_request"/>
-        <field name="groups" eval="[(4, ref('group_unloading_request_supervisor')), (4, ref('group_unloading_request_chemist')), (4, ref('base.group_system'))]"/>
+        <field name="groups" eval="[(4, ref('rsd_production.group_unloading_request_supervisor')), (4, ref('group_unloading_request_chemist')), (4, ref('base.group_system'))]"/>
         <field name="domain_force">[('company_id', 'in', company_ids)]</field>
     </record>
 
@@ -36,14 +31,14 @@
     <record id="rule_rsd_quality_sample_test_company" model="ir.rule">
         <field name="name">Sample Tests: allowed companies</field>
         <field name="model_id" ref="model_rsd_quality_sample_test"/>
-        <field name="groups" eval="[(4, ref('group_quality_test_user')), (4, ref('group_unloading_request_supervisor')), (4, ref('rsd_qa_management.group_qa_officer')), (4, ref('base.group_system'))]"/>
+        <field name="groups" eval="[(4, ref('group_quality_test_user')), (4, ref('rsd_production.group_unloading_request_supervisor')), (4, ref('rsd_qa_management.group_qa_officer')), (4, ref('base.group_system'))]"/>
         <field name="domain_force">[('company_id', 'in', company_ids)]</field>
     </record>
 
     <record id="rule_rsd_quality_application_test_company" model="ir.rule">
         <field name="name">Application Tests: allowed companies</field>
         <field name="model_id" ref="model_rsd_quality_application_test"/>
-        <field name="groups" eval="[(4, ref('group_quality_test_user')), (4, ref('group_unloading_request_supervisor')), (4, ref('rsd_qa_management.group_qa_officer')), (4, ref('base.group_system'))]"/>
+        <field name="groups" eval="[(4, ref('group_quality_test_user')), (4, ref('rsd_production.group_unloading_request_supervisor')), (4, ref('rsd_qa_management.group_qa_officer')), (4, ref('base.group_system'))]"/>
         <field name="domain_force">[('company_id', 'in', company_ids)]</field>
     </record>
 
@@ -51,8 +46,38 @@
     <record id="rule_rsd_quality_test_line_company" model="ir.rule">
         <field name="name">Quality Test Lines: allowed companies</field>
         <field name="model_id" ref="model_rsd_quality_test_line"/>
-        <field name="groups" eval="[(4, ref('group_quality_test_user')), (4, ref('group_unloading_request_supervisor')), (4, ref('rsd_qa_management.group_qa_officer')), (4, ref('base.group_system'))]"/>
+        <field name="groups" eval="[(4, ref('group_quality_test_user')), (4, ref('rsd_production.group_unloading_request_supervisor')), (4, ref('rsd_qa_management.group_qa_officer')), (4, ref('base.group_system'))]"/>
         <field name="domain_force">['|', ('sample_test_id.company_id', 'in', company_ids), ('application_test_id.company_id', 'in', company_ids)]</field>
     </record>
+
+    <!-- Application Test Users can access only QC workflow records in their active companies. -->
+    <record id="rule_rsd_quality_stage_test_application_user_company" model="ir.rule">
+        <field name="name">Performance Tests: allowed companies for Application Test Users</field>
+        <field name="model_id" ref="model_rsd_quality_stage_test"/>
+        <field name="groups" eval="[(4, ref('group_application_test_user'))]"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+
+    <record id="rule_rsd_quality_stage_test_line_application_user_company" model="ir.rule">
+        <field name="name">Performance Test Lines: allowed companies for Application Test Users</field>
+        <field name="model_id" ref="model_rsd_quality_stage_test_line"/>
+        <field name="groups" eval="[(4, ref('group_application_test_user'))]"/>
+        <field name="domain_force">[('test_id.company_id', 'in', company_ids)]</field>
+    </record>
+
+    <record id="rule_rsd_quality_spec_template_application_user_company" model="ir.rule">
+        <field name="name">QC Specification Templates: allowed companies for Application Test Users</field>
+        <field name="model_id" ref="model_rsd_quality_spec_template"/>
+        <field name="groups" eval="[(4, ref('group_application_test_user'))]"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+    </record>
+
+    <record id="rule_rsd_quality_spec_template_line_application_user_company" model="ir.rule">
+        <field name="name">QC Specification Template Lines: allowed companies for Application Test Users</field>
+        <field name="model_id" ref="model_rsd_quality_spec_template_line"/>
+        <field name="groups" eval="[(4, ref('group_application_test_user'))]"/>
+        <field name="domain_force">[('template_id.company_id', 'in', company_ids)]</field>
+    </record>
+
 </odoo>
 

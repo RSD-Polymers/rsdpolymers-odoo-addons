@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <record id="seq_qa_manufacturing_correction_request" model="ir.sequence">
+        <field name="name">Manufacturing Correction Request</field>
+        <field name="code">qa.manufacturing.correction.request</field>
+        <field name="prefix">MCR/%(year)s/</field>
+        <field name="padding">5</field>
+        <field name="company_id" eval="False"/>
+    </record>
+</odoo>

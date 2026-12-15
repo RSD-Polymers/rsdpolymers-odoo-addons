@@ -85,7 +85,7 @@ class QualityUnloadingRequest(models.Model):
     def _compute_permissions(self):
         user = self.env.user
         is_admin = user.has_group("base.group_system") or self.env.uid == 1
-        is_supervisor = user.has_group("rsd_quality.group_unloading_request_supervisor")
+        is_supervisor = user.has_group("rsd_production.group_unloading_request_supervisor")
         is_chemist = user.has_group("rsd_quality.group_unloading_request_chemist")
         for request in self:
             request.can_submit = is_admin or is_supervisor
@@ -140,7 +140,7 @@ class QualityUnloadingRequest(models.Model):
         if self.env.user.has_group("base.group_system") or self.env.uid == 1:
             return super().write(vals)
 
-        is_supervisor = self.env.user.has_group("rsd_quality.group_unloading_request_supervisor")
+        is_supervisor = self.env.user.has_group("rsd_production.group_unloading_request_supervisor")
         is_chemist = self.env.user.has_group("rsd_quality.group_unloading_request_chemist")
         allowed_fields = set()
         if is_supervisor:
@@ -291,7 +291,7 @@ class QualityUnloadingRequest(models.Model):
 
     def _check_supervisor(self):
         if not (self.env.uid == 1 or self.env.user.has_group("base.group_system") or
-                self.env.user.has_group("rsd_quality.group_unloading_request_supervisor")):
+                self.env.user.has_group("rsd_production.group_unloading_request_supervisor")):
             raise AccessError(_("This action is restricted to Production Supervisors."))
 
     def _check_chemist(self):

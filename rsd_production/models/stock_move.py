@@ -7,7 +7,7 @@ _logger = logging.getLogger(__name__)
 def _assert_output_form_unlocked(env, mo_ids, label):
     mo_ids = list(set(filter(None, mo_ids)))
     if not mo_ids:
-        return
+        return {}
 
     forms = env['production.output.form'].sudo().search([
         ('production_id', 'in', mo_ids),
@@ -15,88 +15,226 @@ def _assert_output_form_unlocked(env, mo_ids, label):
         ('state', 'in', ['draft', 'submitted', 'approved', 'produced']),
     ])
     if not forms:
-        return
+        return {}
 
+    locked_mo_ids = list(set(forms.mapped('production_id').ids))
     approved_forms = forms.filtered(lambda form: form.state == 'approved')
     all_forms_approved = bool(forms) and len(approved_forms) == len(forms)
     all_mos_in_completion = bool(forms) and all(
         form.production_id.output_form_completion_in_progress for form in forms
     )
     is_supervisor = (
-        env.user.has_group('rsd_quality.group_unloading_request_supervisor')
+        env.user.has_group('rsd_production.group_unloading_request_supervisor')
         or env.user.has_group('base.group_system')
     )
-    if not (all_forms_approved and all_mos_in_completion and is_supervisor):
+    normal_completion = all_forms_approved and all_mos_in_completion and is_supervisor
+
+    correction_requests = {}
+    if 'qa.manufacturing.correction.request' in env.registry.models:
+        # One active request grants full edit access to all normally editable
+        # production records belonging to this MO, not only selected lines or
+        # specific fields. The request helper verifies the operator and all
+        # linked Output Form / Deviation / QA status conditions.
+        correction_requests = env['qa.manufacturing.correction.request']._get_active_correction_requests(
+            locked_mo_ids,
+            user=env.user,
+            correction_kind='full_mo',
+        )
+    correction_authorized = bool(
+        correction_requests and len(correction_requests) == len(set(locked_mo_ids))
+    )
+
+    if not (normal_completion or correction_authorized):
         raise UserError(
-            _('%s are locked because an Output Form has been created. Only the authorised Produce All workflow may update them after approval.')
+            _('%s are locked because an Output Form has been created. '
+              'A Production Coordinator can edit the complete MO and its production details '
+              'only while a valid Manufacturing Correction Request is In Progress.')
             % label
         )
+    return correction_requests
 
 
 class StockMove(models.Model):
     _inherit = 'stock.move'
 
+    def _get_related_production_ids(self):
+        return list(set(
+            self.mapped('raw_material_production_id').ids
+            + self.mapped('production_id').ids
+        ))
+
     def _check_output_form_lock(self):
-        raw_moves = self.filtered(lambda move: move.raw_material_production_id)
-        _assert_output_form_unlocked(self.env, raw_moves.mapped('raw_material_production_id').ids, _('Raw material moves'))
+        return _assert_output_form_unlocked(
+            self.env, self._get_related_production_ids(),
+            _('Manufacturing stock moves'),
+        )
 
     @api.model_create_multi
     def create(self, vals_list):
-        mo_ids = [vals.get('raw_material_production_id') for vals in vals_list if vals.get('raw_material_production_id')]
-        _assert_output_form_unlocked(self.env, mo_ids, _('Raw material moves'))
-        return super().create(vals_list)
+        move_ids = []
+        for vals in vals_list:
+            move_ids.extend(filter(None, (
+                vals.get('raw_material_production_id'),
+                vals.get('production_id'),
+            )))
+        correction_requests = _assert_output_form_unlocked(
+            self.env, move_ids, _('Manufacturing stock moves'),
+        ) or {}
+        moves = super().create(vals_list)
+        for mo_id, request in correction_requests.items():
+            mo = self.env['mrp.production'].browse(mo_id)
+            related = moves.filtered(lambda move: move.raw_material_production_id.id == mo_id or move.production_id.id == mo_id)
+            if related:
+                mo.message_post(body=_(
+                    'Manufacturing Correction: stock move(s) %(moves)s created by %(user)s. '
+                    'Correction Request: %(request)s | Deviation: %(deviation)s'
+                ) % {
+                    'moves': ', '.join(related.mapped('display_name')),
+                    'user': self.env.user.display_name,
+                    'request': request.name,
+                    'deviation': request.deviation_id.name,
+                })
+        return moves
 
     def write(self, vals):
-        self._check_output_form_lock()
-        if vals.get('raw_material_production_id'):
-            _assert_output_form_unlocked(self.env, [vals['raw_material_production_id']], _('Raw material moves'))
-        return super().write(vals)
+        old_mos = self.mapped('raw_material_production_id') | self.mapped('production_id')
+        correction_requests = self._check_output_form_lock() or {}
+        target_ids = [
+            vals[field_name]
+            for field_name in ('raw_material_production_id', 'production_id')
+            if vals.get(field_name)
+        ]
+        if target_ids:
+            correction_requests.update(_assert_output_form_unlocked(
+                self.env, target_ids, _('Manufacturing stock moves'),
+            ) or {})
+        res = super().write(vals)
+        affected_mos = old_mos | self.mapped('raw_material_production_id') | self.mapped('production_id')
+        for mo in affected_mos.filtered(lambda item: item.id in correction_requests):
+            request = correction_requests[mo.id]
+            mo.message_post(body=_(
+                'Manufacturing Correction: stock move(s) %(moves)s updated by %(user)s. '
+                'Fields updated: %(fields)s. Correction Request: %(request)s | Deviation: %(deviation)s'
+            ) % {
+                'moves': ', '.join(self.mapped('display_name')),
+                'user': self.env.user.display_name,
+                'fields': ', '.join(sorted(vals.keys())),
+                'request': request.name,
+                'deviation': request.deviation_id.name,
+            })
+        return res
 
     def unlink(self):
-        self._check_output_form_lock()
-        return super().unlink()
+        affected_mos = self.mapped('raw_material_production_id') | self.mapped('production_id')
+        correction_requests = self._check_output_form_lock() or {}
+        move_names = ', '.join(self.mapped('display_name'))
+        res = super().unlink()
+        for mo in affected_mos.filtered(lambda item: item.id in correction_requests):
+            request = correction_requests[mo.id]
+            mo.message_post(body=_(
+                'Manufacturing Correction: stock move(s) %(moves)s deleted by %(user)s. '
+                'Correction Request: %(request)s | Deviation: %(deviation)s'
+            ) % {
+                'moves': move_names,
+                'user': self.env.user.display_name,
+                'request': request.name,
+                'deviation': request.deviation_id.name,
+            })
+        return res
 
 
 class StockMoveLine(models.Model):
     _inherit = 'stock.move.line'
 
+    def _get_related_production_ids(self):
+        return list(set(
+            self.mapped('move_id.raw_material_production_id').ids
+            + self.mapped('move_id.production_id').ids
+        ))
+
     def _check_output_form_lock(self):
-        mo_ids = self.mapped('move_id.raw_material_production_id').ids
-        _assert_output_form_unlocked(self.env, mo_ids, _('Raw material operation lines'))
+        return _assert_output_form_unlocked(
+            self.env,
+            self._get_related_production_ids(),
+            _('Manufacturing operation lines'),
+        )
 
     @api.model_create_multi
     def create(self, vals_list):
         move_ids = [vals.get('move_id') for vals in vals_list if vals.get('move_id')]
         moves = self.env['stock.move'].browse(move_ids)
-        _assert_output_form_unlocked(self.env, moves.mapped('raw_material_production_id').ids, _('Raw material operation lines'))
-        return super().create(vals_list)
+        # Operation-line creation is allowed only through a validated full-MO
+        # correction request while the linked request remains In Progress.
+        related_mo_ids = (
+            moves.mapped('raw_material_production_id').ids
+            + moves.mapped('production_id').ids
+        )
+        correction_requests = _assert_output_form_unlocked(
+            self.env, related_mo_ids, _('Manufacturing operation lines'),
+        ) or {}
+        lines = super().create(vals_list)
+        affected_mos = lines.mapped('move_id.raw_material_production_id') | lines.mapped('move_id.production_id')
+        for mo in affected_mos.filtered(lambda item: item.id in correction_requests):
+            request = correction_requests[mo.id]
+            created_lines = lines.filtered(lambda line: (line.move_id.raw_material_production_id | line.move_id.production_id) == mo)
+            mo.message_post(body=_(
+                'Manufacturing Correction: operation line(s) %(lines)s created by %(user)s. '
+                'Correction Request: %(request)s | Deviation: %(deviation)s'
+            ) % {
+                'lines': ', '.join(str(line_id) for line_id in created_lines.ids),
+                'user': self.env.user.display_name,
+                'request': request.name,
+                'deviation': request.deviation_id.name,
+            })
+        return lines
 
     def write(self, vals):
-        metadata_fields = {'production_id', 'workorder_id'}
-        is_valid_mrp_metadata_update = (
-            bool(vals)
-            and set(vals).issubset(metadata_fields)
-            and all(line.move_id.raw_material_production_id for line in self)
-        )
-        if is_valid_mrp_metadata_update:
-            for line in self:
-                move = line.move_id
-                if 'production_id' in vals and vals['production_id'] != (move.raw_material_production_id.id or False):
-                    is_valid_mrp_metadata_update = False
-                    break
-                if 'workorder_id' in vals and vals['workorder_id'] != (move.workorder_id.id or False):
-                    is_valid_mrp_metadata_update = False
-                    break
-        if not is_valid_mrp_metadata_update:
-            self._check_output_form_lock()
-            if vals.get('move_id'):
-                move = self.env['stock.move'].browse(vals['move_id'])
-                _assert_output_form_unlocked(self.env, move.mapped('raw_material_production_id').ids, _('Raw material operation lines'))
-        return super().write(vals)
+        correction_requests = self._check_output_form_lock() or {}
+        if vals.get('move_id'):
+            move = self.env['stock.move'].browse(vals['move_id'])
+            target_mo_ids = (
+                move.mapped('raw_material_production_id').ids
+                + move.mapped('production_id').ids
+            )
+            target_requests = _assert_output_form_unlocked(
+                self.env, target_mo_ids, _('Manufacturing operation lines'),
+            ) or {}
+            correction_requests.update(target_requests)
+
+        affected_mos_before = self.mapped('move_id.raw_material_production_id') | self.mapped('move_id.production_id')
+        res = super().write(vals)
+        affected_mos = affected_mos_before | self.mapped('move_id.raw_material_production_id') | self.mapped('move_id.production_id')
+        for mo in affected_mos.filtered(lambda item: item.id in correction_requests):
+            request = correction_requests[mo.id]
+            mo.message_post(body=_(
+                'Manufacturing Correction: operation line(s) %(lines)s updated by %(user)s. '
+                'Fields updated: %(fields)s. Correction Request: %(request)s | Deviation: %(deviation)s'
+            ) % {
+                'lines': ', '.join(str(line_id) for line_id in self.ids),
+                'user': self.env.user.display_name,
+                'fields': ', '.join(sorted(vals.keys())),
+                'request': request.name,
+                'deviation': request.deviation_id.name,
+            })
+        return res
 
     def unlink(self):
-        self._check_output_form_lock()
-        return super().unlink()
+        affected_mos = self.mapped('move_id.raw_material_production_id') | self.mapped('move_id.production_id')
+        correction_requests = self._check_output_form_lock() or {}
+        line_ids = ', '.join(str(line_id) for line_id in self.ids)
+        res = super().unlink()
+        for mo in affected_mos.filtered(lambda item: item.id in correction_requests):
+            request = correction_requests[mo.id]
+            mo.message_post(body=_(
+                'Manufacturing Correction: operation line(s) %(lines)s deleted by %(user)s. '
+                'Correction Request: %(request)s | Deviation: %(deviation)s'
+            ) % {
+                'lines': line_ids,
+                'user': self.env.user.display_name,
+                'request': request.name,
+                'deviation': request.deviation_id.name,
+            })
+        return res
 
 
 class QualityCheck(models.Model):
@@ -228,60 +366,6 @@ class QualityCheck(models.Model):
 
     def do_fail(self):
         return super(QualityCheck, self.with_context(_allow_output_form_qc_result=True)).do_fail()
-
-    def unlink(self):
-        self._check_output_qc_lock()
-        return super().unlink()
-
-
-class RSDQualityStageTest(models.Model):
-    _inherit = 'rsd.quality.stage.test'
-
-    def _check_output_qc_lock(self, production_ids=None):
-        mo_ids = production_ids if production_ids is not None else self.mapped('production_id').ids
-        forms = self.env['production.output.form'].sudo().search([
-            ('production_id', 'in', mo_ids), ('state', 'in', ['submitted', 'approved', 'produced'])
-        ])
-        if forms:
-            raise UserError(_('Performance Test records are locked by the submitted, approved or produced Output Form.'))
-
-    @api.model_create_multi
-    def create(self, vals_list):
-        self._check_output_qc_lock([v.get('production_id') for v in vals_list if v.get('production_id')])
-        return super().create(vals_list)
-
-    def write(self, vals):
-        self._check_output_qc_lock()
-        if vals.get('production_id'):
-            self._check_output_qc_lock([vals['production_id']])
-        return super().write(vals)
-
-    def unlink(self):
-        self._check_output_qc_lock()
-        return super().unlink()
-
-
-class RSDQualityUnloadingRequest(models.Model):
-    _inherit = 'rsd.quality.unloading.request'
-
-    def _check_output_qc_lock(self, production_ids=None):
-        mo_ids = production_ids if production_ids is not None else self.mapped('production_id').ids
-        forms = self.env['production.output.form'].sudo().search([
-            ('production_id', 'in', mo_ids), ('state', 'in', ['submitted', 'approved', 'produced'])
-        ])
-        if forms:
-            raise UserError(_('Unloading records are locked by the submitted, approved or produced Output Form.'))
-
-    @api.model_create_multi
-    def create(self, vals_list):
-        self._check_output_qc_lock([v.get('production_id') for v in vals_list if v.get('production_id')])
-        return super().create(vals_list)
-
-    def write(self, vals):
-        self._check_output_qc_lock()
-        if vals.get('production_id'):
-            self._check_output_qc_lock([vals['production_id']])
-        return super().write(vals)
 
     def unlink(self):
         self._check_output_qc_lock()

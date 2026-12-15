@@ -13,7 +13,7 @@
         - Provides administrator-wide unloading workflow access, Production Supervisor read access at every stage, and controlled physical-modification completion with audit details.
     """,
     'author': 'RSD Polymers',
-    'depends': ['quality_mrp', 'quality_control', 'hr', 'mrp', 'mail', 'rsd_qa_management','rsd_sales', 'rnd_workflow',],
+    'depends': ['quality_mrp', 'quality_control', 'hr', 'mrp', 'mail', 'rsd_qa_management', "rsd_production", 'rsd_sales', 'rnd_workflow',],
     'data': [
         'data/unloading_request_sequence.xml',
         'data/application_request_sequence.xml',
@@ -31,6 +31,7 @@
         'views/application_request_menu.xml',
         'views/mrp_production_unloading_views.xml',
         'views/qc_workflow_views.xml',
+        'views/output_form_extension_views.xml',
     ],
     'installable': True,
     'application': False,

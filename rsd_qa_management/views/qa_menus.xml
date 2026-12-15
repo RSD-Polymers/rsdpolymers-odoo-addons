@@ -1,6 +1,17 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <odoo>
     <!-- Internal users have limited self-service access to their own requests and assigned tasks. -->
+    <record id="action_qa_manufacturing_correction_requests" model="ir.actions.act_window">
+        <field name="name">Manufacturing Correction Requests</field>
+        <field name="res_model">qa.manufacturing.correction.request</field>
+        <field name="view_mode">list,form</field>
+    </record>
+    <record id="action_qa_deviations_for_correction" model="ir.actions.act_window">
+        <field name="name">QA Deviations for Correction</field>
+        <field name="res_model">qa.deviation</field>
+        <field name="view_mode">list,form</field>
+        <field name="domain">[('state', 'in', ('submitted', 'investigation', 'action_required')), '|', ('production_id.state', 'in', ('progress', 'to_close')), ('production_id.production_tracking_state', '=', 'in_progress')]</field>
+    </record>
     <menuitem id="menu_qa_root" name="Quality Assurance" sequence="35"
               web_icon="rsd_qa_management,static/description/icon.png"
               groups="base.group_user"/>
@@ -13,8 +24,15 @@
               action="action_qa_dashboard" sequence="1"
               groups="rsd_qa_management.group_qa_officer,base.group_system"/>
 
+    <menuitem id="menu_qa_manufacturing_correction_requests" name="Manufacturing Correction Requests"
+              parent="menu_qa_root" action="action_qa_manufacturing_correction_requests"
+              sequence="16" groups="rsd_production.group_production_output_coordinator,mrp.group_mrp_manager,base.group_system"/>
+    <menuitem id="menu_qa_deviations_for_correction" name="QA Deviations for Correction"
+              parent="menu_qa_root" action="action_qa_deviations_for_correction"
+              sequence="17" groups="rsd_production.group_production_output_coordinator,mrp.group_mrp_manager,base.group_system"/>
 
-    <!-- Unified Inspection menu: MO inspections and both deviation types. -->
+
+    <!-- Unified Inspection menu: MO inspections and all deviation types. -->
     <menuitem id="menu_qa_inspection" name="Inspection" parent="menu_qa_root" sequence="15"
               groups="rsd_qa_management.group_qa_officer,base.group_system"/>
     <menuitem id="menu_qa_mo_inspection" name="MO Inspection" parent="menu_qa_inspection"
@@ -22,6 +40,9 @@
               groups="rsd_qa_management.group_qa_officer,base.group_system"/>
     <menuitem id="menu_qa_planned_deviation" name="Planned Deviation" parent="menu_qa_inspection"
               action="action_qa_planned_deviation" sequence="20"
+              groups="rsd_qa_management.group_qa_officer,base.group_system"/>
+    <menuitem id="menu_qa_in_process_deviation" name="In-Process Deviation" parent="menu_qa_inspection"
+              action="action_qa_in_process_deviation" sequence="25"
               groups="rsd_qa_management.group_qa_officer,base.group_system"/>
     <menuitem id="menu_qa_post_process_deviation" name="Post-Process Deviation" parent="menu_qa_inspection"
               action="action_qa_post_process_deviation" sequence="30"
