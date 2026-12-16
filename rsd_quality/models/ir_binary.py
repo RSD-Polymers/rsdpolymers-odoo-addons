@@ -8,7 +8,7 @@ class IrBinary(models.AbstractModel):
     def _get_stream_from(
         self,
         record,
-        field_name,
+        field_name='raw',
         filename=None,
         filename_field='name',
         mimetype=None,
