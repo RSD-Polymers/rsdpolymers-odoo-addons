@@ -1,4 +1,4 @@
-from odoo import fields, models, _
+from odoo import api, fields, models, _
 from odoo.exceptions import UserError
 
 
@@ -102,6 +102,42 @@ class HrExpenseSheet(models.Model):
         return result
 
     # -------------------------------------------------------------------------
+    # NATIVE MANAGER WORKFLOW ACTIONS
+    # -------------------------------------------------------------------------
+
+    def _do_refuse(self, reason):
+        """
+        Keep native Odoo refusal permissions and accounting checks, but do not
+        let the Payment Desk edit restriction block the workflow-state update.
+        """
+        return super(
+            HrExpenseSheet,
+            self.with_context(rsd_payment_bypass_write_restriction=True),
+        )._do_refuse(reason)
+
+    def action_reset_expense_sheets(self):
+        """
+        Allow a manager to reset a Submitted report to Draft before it enters
+        the Payment Desk workflow. Native Odoo reset permissions and accounting
+        reversals remain in force. Once Accounts Review starts, reset is blocked.
+        """
+        if not (
+            self.env.user.has_group('hr_expense.group_hr_expense_team_approver')
+            or self.env.user.has_group('hr_expense.group_hr_expense_manager')
+            or self.env.user.has_group('base.group_system')
+        ):
+            raise UserError(_('Only an Expense Manager can reset a submitted report.'))
+        if any(sheet.rsd_payment_state or sheet.rsd_payment_id for sheet in self):
+            raise UserError(_(
+                'An Expense Report cannot be reset after Manager Approval has '
+                'sent it to the Payment Desk.'
+            ))
+        return super(
+            HrExpenseSheet,
+            self.with_context(rsd_payment_bypass_write_restriction=True),
+        ).action_reset_expense_sheets()
+
+    # -------------------------------------------------------------------------
     # EXPENSE REPORT WRITE RESTRICTION
     # -------------------------------------------------------------------------
 
@@ -123,6 +159,18 @@ class HrExpenseSheet(models.Model):
         # System administrators are not restricted.
         if self.env.user.has_group('base.group_system'):
             return super().write(vals)
+
+        employee_submitted_sheets = self.filtered(
+            lambda sheet: (
+                sheet.employee_id.user_id == self.env.user
+                and sheet.state != 'draft'
+            )
+        )
+        if employee_submitted_sheets:
+            raise UserError(_(
+                'You cannot edit an Expense Report after submitting it. '
+                'Please ask your Manager to refuse it or reset it to Draft.'
+            ))
 
         accounts_user = self.env.user.has_group(
             'rsd_payment.group_rsd_payment_accounts'
@@ -182,6 +230,13 @@ class HrExpenseSheet(models.Model):
                 ))
 
         return super().write(vals)
+
+    def unlink(self):
+        if any(sheet.state != 'draft' for sheet in self):
+            raise UserError(_(
+                'An Expense Report cannot be deleted after it has been submitted.'
+            ))
+        return super().unlink()
 
     # -------------------------------------------------------------------------
     # ACCOUNTS -> FINANCE
@@ -275,3 +330,123 @@ class HrExpenseSheet(models.Model):
         )
 
         return True
+
+class HrExpense(models.Model):
+    _inherit = 'hr.expense'
+
+    def _rsd_check_payment_desk_edit_access(self):
+        """Apply Accounts/Finance stage permissions to expense-line edits."""
+        if self.env.context.get('rsd_payment_bypass_write_restriction'):
+            return
+        if self.env.user.has_group('base.group_system'):
+            return
+
+        accounts_user = self.env.user.has_group(
+            'rsd_payment.group_rsd_payment_accounts'
+        )
+        finance_user = self.env.user.has_group(
+            'rsd_payment.group_rsd_payment_finance'
+        )
+        if not accounts_user and not finance_user:
+            return
+
+        sheets = self.mapped('sheet_id').filtered(
+            lambda sheet: sheet.employee_id.user_id != self.env.user
+        )
+        for sheet in sheets:
+            if accounts_user and finance_user:
+                allowed = sheet.rsd_payment_state in (
+                    'accounts_review', 'finance_review'
+                )
+            elif accounts_user:
+                allowed = sheet.rsd_payment_state == 'accounts_review'
+            else:
+                allowed = sheet.rsd_payment_state == 'finance_review'
+            if not allowed:
+                raise UserError(_(
+                    'Expense lines can only be edited during your assigned '
+                    'Payment Desk review stage.'
+                ))
+
+    def write(self, vals):
+        if not self.env.context.get('rsd_payment_bypass_write_restriction'):
+            # Employees may maintain their own expenses only before submission.
+            employee_expenses = self.filtered(
+                lambda expense: expense.employee_id.user_id == self.env.user
+            )
+            if any(
+                expense.sheet_id and expense.sheet_id.state != 'draft'
+                for expense in employee_expenses
+            ):
+                raise UserError(_(
+                    'You cannot edit an expense after its report has been submitted.'
+                ))
+            self._rsd_check_payment_desk_edit_access()
+        return super().write(vals)
+
+    def unlink(self):
+        if not self.env.context.get('rsd_payment_bypass_write_restriction'):
+            # Once an expense is submitted, its line cannot be deleted. The
+            # manager must refuse/reset the report instead of deleting lines.
+            if any(
+                expense.sheet_id and expense.sheet_id.state != 'draft'
+                for expense in self
+            ):
+                raise UserError(_(
+                    'Expenses cannot be deleted after the Expense Report has '
+                    'been submitted.'
+                ))
+        return super().unlink()
+
+
+class IrAttachment(models.Model):
+    _inherit = 'ir.attachment'
+
+    def _rsd_get_linked_expense_sheets(self):
+        """Return Expense Reports owning these expense/report attachments."""
+        sheets = self.env['hr.expense.sheet']
+        expense_ids = self.filtered(
+            lambda attachment: attachment.res_model == 'hr.expense'
+        ).mapped('res_id')
+        sheet_ids = self.filtered(
+            lambda attachment: attachment.res_model == 'hr.expense.sheet'
+        ).mapped('res_id')
+        if expense_ids:
+            sheets |= self.env['hr.expense'].browse(expense_ids).exists().mapped('sheet_id')
+        if sheet_ids:
+            sheets |= self.env['hr.expense.sheet'].browse(sheet_ids).exists()
+        return sheets
+
+    def _rsd_check_attachment_edit_access(self, vals=None):
+        if self.env.context.get('rsd_payment_bypass_write_restriction'):
+            return
+        if self.env.user.has_group('base.group_system'):
+            return
+        vals = vals or {}
+        sheets = self._rsd_get_linked_expense_sheets()
+        target_model = vals.get('res_model')
+        target_res_id = vals.get('res_id')
+        if target_model == 'hr.expense.sheet' and target_res_id:
+            sheets |= self.env['hr.expense.sheet'].browse(target_res_id).exists()
+        elif target_model == 'hr.expense' and target_res_id:
+            expense = self.env['hr.expense'].browse(target_res_id).exists()
+            sheets |= expense.mapped('sheet_id')
+        if any(sheet.state != 'draft' for sheet in sheets):
+            raise UserError(_(
+                'Expense attachments cannot be modified after the Expense '
+                'Report has been submitted.'
+            ))
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        for vals in vals_list:
+            self._rsd_check_attachment_edit_access(vals)
+        return super().create(vals_list)
+
+    def write(self, vals):
+        self._rsd_check_attachment_edit_access(vals)
+        return super().write(vals)
+
+    def unlink(self):
+        self._rsd_check_attachment_edit_access()
+        return super().unlink()
