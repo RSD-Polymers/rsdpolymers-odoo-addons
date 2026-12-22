@@ -241,31 +241,54 @@ class SaleOrder(models.Model):
     # =========================================================================
 
     def action_confirm(self):
-        """
-        Confirm the Sales Order using STANDARD ODOO confirmation.
-
-        Custom approval is the only additional condition.
-
-        Once approved, super().action_confirm() handles the normal
-        Odoo Sales Order confirmation process, including creation of
-        the Delivery Order according to the configured warehouse/routes.
-        """
-
         for order in self:
             if order.approval_state != 'approved':
-                raise UserError(
-                    _("Order must be approved first.")
+                raise UserError(_("Order must be approved first."))
+
+        result = super().action_confirm()
+
+        for order in self:
+            if order.state == 'sale':
+                order._create_delivery_acknowledgement(
+                    event_type="confirmation",
+                    previous_date=False,
+                    revised_date=order.commitment_date,
                 )
 
-        # IMPORTANT:
-        # Do not create MOs here.
-        # Do not check Material Ready Date here.
-        # Do not check Batch/Lot here.
-        # Do not handle trial orders here.
-        #
-        # Standard Odoo confirmation is responsible for the Delivery Order.
-        return super().action_confirm()
+        return result
 
+    def _create_delivery_acknowledgement(
+            self, event_type, previous_date, revised_date
+    ):
+        self.ensure_one()
+
+        if not revised_date:
+            return False
+
+        acknowledgement = self.env[
+            "sale.delivery.acknowledgement"
+        ].create({
+            "sale_order_id": self.id,
+            "event_type": event_type,
+            "previous_date": previous_date,
+            "revised_date": revised_date,
+        })
+
+        acknowledgement.message_post(
+            body=_(
+                "A delivery acknowledgement is required for Sales Order %s."
+            ) % self.name,
+            partner_ids=(
+                    self.env.ref(
+                        "rsd_sales.group_store_delivery_acknowledger"
+                    ).users.partner_id.ids
+                    + self.env.ref(
+                "rsd_sales.group_logistic_delivery_acknowledger"
+            ).users.partner_id.ids
+            ),
+        )
+
+        return acknowledgement
     # =========================================================================
     # INVOICE PREPARATION
     # =========================================================================
@@ -505,3 +528,30 @@ class SaleOrder(models.Model):
                 'active_id': self.id,
             },
         }
+
+    def write(self, vals):
+        old_dates = {}
+
+        if "commitment_date" in vals:
+            for order in self:
+                if order.state == "sale":
+                    old_dates[order.id] = order.commitment_date
+
+        result = super().write(vals)
+
+        if "commitment_date" in vals:
+            for order in self:
+                if order.id not in old_dates:
+                    continue
+
+                old_date = old_dates[order.id]
+                new_date = order.commitment_date
+
+                if old_date != new_date and new_date:
+                    order._create_delivery_acknowledgement(
+                        event_type="date_change",
+                        previous_date=old_date,
+                        revised_date=new_date,
+                    )
+
+        return result

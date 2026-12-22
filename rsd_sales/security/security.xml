@@ -21,4 +21,24 @@
         <field name="comment">Users in the Research and Development team. Sales orders they create default to the "Trial" production request type.</field>
     </record>
 
+
+    <!-- Store Team: delivery acknowledgement -->
+    <record id="group_store_delivery_acknowledger" model="res.groups">
+        <field name="name">Store Delivery Acknowledger</field>
+        <field name="category_id" ref="base.module_category_inventory"/>
+        <field name="comment">
+            Users responsible for acknowledging Sales Order delivery dates.
+        </field>
+    </record>
+
+    <!-- Logistic Team: delivery acknowledgement -->
+    <record id="group_logistic_delivery_acknowledger" model="res.groups">
+        <field name="name">Logistic Delivery Acknowledger</field>
+        <field name="category_id" ref="base.module_category_inventory"/>
+        <field name="comment">
+            Users responsible for acknowledging Sales Order delivery commitments.
+        </field>
+    </record>
+
+
 </odoo>
