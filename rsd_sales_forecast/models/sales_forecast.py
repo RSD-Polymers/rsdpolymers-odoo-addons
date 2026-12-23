@@ -1,5 +1,6 @@
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, UserError, ValidationError
+from datetime import date
 
 
 class SalesForecast(models.Model):
@@ -13,9 +14,39 @@ class SalesForecast(models.Model):
         readonly=True, default='New', tracking=True,
     )
     forecast_month = fields.Date(
-        string='Forecast Month', required=True, tracking=True,
-        help='Use the first day of the month being forecast.',
+        string='Forecast Month',
+        required=True,
+        tracking=True,
+        default=lambda self: fields.Date.context_today(self).replace(day=1),
+        help='The first day of the month being forecast.',
     )
+    forecast_year = fields.Char(
+        string='Year',
+        compute='_compute_forecast_period',
+        inverse='_inverse_forecast_year',
+        size=4,
+    )
+
+    forecast_month_number = fields.Selection(
+        selection=[
+            ('1', 'January'),
+            ('2', 'February'),
+            ('3', 'March'),
+            ('4', 'April'),
+            ('5', 'May'),
+            ('6', 'June'),
+            ('7', 'July'),
+            ('8', 'August'),
+            ('9', 'September'),
+            ('10', 'October'),
+            ('11', 'November'),
+            ('12', 'December'),
+        ],
+        string='Month',
+        compute='_compute_forecast_period',
+        inverse='_inverse_forecast_month',
+    )
+
     company_id = fields.Many2one(
         'res.company', required=True, default=lambda self: self.env.company,
         index=True,
@@ -68,6 +99,40 @@ class SalesForecast(models.Model):
                 vals['name'] = self.env['ir.sequence'].next_by_code('rsd.sales.forecast') or 'New'
             vals.setdefault('company_id', self.env.company.id)
         return super().create(vals_list)
+
+    @api.depends('forecast_month')
+    def _compute_forecast_period(self):
+        for forecast in self:
+            if forecast.forecast_month:
+                forecast.forecast_year = str(forecast.forecast_month.year)
+                forecast.forecast_month_number = str(
+                    forecast.forecast_month.month
+                )
+            else:
+                forecast.forecast_year = False
+                forecast.forecast_month_number = False
+
+    def _inverse_forecast_year(self):
+        self._update_forecast_month_from_selection()
+
+    def _inverse_forecast_month(self):
+        self._update_forecast_month_from_selection()
+
+    def _update_forecast_month_from_selection(self):
+        for forecast in self:
+            if forecast.forecast_year and forecast.forecast_month_number:
+                year_text = forecast.forecast_year.strip()
+
+                if not year_text.isdigit() or len(year_text) != 4:
+                    raise ValidationError(_(
+                        'Please enter a valid four-digit year, for example 2027.'
+                    ))
+
+                forecast.forecast_month = date(
+                    int(year_text),
+                    int(forecast.forecast_month_number),
+                    1,
+                )
 
     def write(self, vals):
         protected = {'name', 'forecast_month', 'company_id', 'state', 'submitted_date', 'approved_by', 'approval_date'}

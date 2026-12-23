@@ -1,5 +1,5 @@
 {
-    'name': 'RSD Sales Forecast',
+    'name': 'Forecast',
     'version': '18.0.1.0.0',
     'category': 'Sales',
     'summary': 'Monthly customer and product sales forecasting',

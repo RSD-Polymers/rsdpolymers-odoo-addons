@@ -1,3 +1,4 @@
+
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError, UserError
 
@@ -8,35 +9,70 @@ class SalesForecastLine(models.Model):
     _order = 'id'
 
     forecast_id = fields.Many2one(
-        'rsd.sales.forecast', required=True, ondelete='cascade', index=True,
+        'rsd.sales.forecast',
+        required=True,
+        ondelete='cascade',
+        index=True,
     )
-    company_id = fields.Many2one(related='forecast_id.company_id', store=True, readonly=True)
+
+    company_id = fields.Many2one(
+        related='forecast_id.company_id',
+        store=True,
+        readonly=True,
+    )
+
     customer_id = fields.Many2one(
-        'res.partner', string='Customer Name', required=True,
+        'res.partner',
+        string='Customer Name',
+        required=True,
         domain="[('customer_rank', '>', 0)]",
     )
+
     product_id = fields.Many2one(
-        'product.product', string='Product Name', required=True,
+        'product.product',
+        string='Product Name',
+        required=True,
         domain="[('sale_ok', '=', True)]",
     )
+
     packaging_id = fields.Many2one(
-        'product.packaging', string='Packing',
+        'product.packaging',
+        string='Packing',
         domain="['|', ('product_id', '=', product_id), ('product_id', '=', False)]",
-        help='Only packaging configured for the selected product, or product templates shared by variants, is selectable.',
+        help='Only packaging configured for the selected product or its template is selectable.',
     )
-    rate = fields.Float(string='Rate', digits='Product Price', required=True, default=0.0)
-    quantity = fields.Float(string='Qty.', digits='Product Unit of Measure', required=True, default=0.0)
+
+    rate = fields.Float(
+        string='Rate',
+        digits='Product Price',
+        required=True,
+        default=0.0,
+    )
+
+    quantity = fields.Float(
+        string='Qty.',
+        digits='Product Unit of Measure',
+        required=True,
+        default=0.0,
+    )
+
     amount = fields.Monetary(
-        string='Amt.', compute='_compute_amount', store=True,
+        string='Amt.',
+        compute='_compute_amount',
+        store=True,
         currency_field='currency_id',
     )
-    currency_id = fields.Many2one(related='forecast_id.currency_id', store=True, readonly=True)
-    minimum_stock = fields.Float(
-        string='Minimum Stock', digits='Product Unit of Measure', default=0.0,
-        help='Manually maintained by a Sales Coordinator; this is not fetched from Inventory.',
+
+    currency_id = fields.Many2one(
+        related='forecast_id.currency_id',
+        store=True,
+        readonly=True,
     )
+
     salesperson_id = fields.Many2one(
-        'res.users', string='Salesperson', required=True,
+        'res.users',
+        string='Salesperson',
+        required=True,
         default=lambda self: self.env.user,
     )
 
@@ -52,28 +88,50 @@ class SalesForecastLine(models.Model):
     def _check_forecast_editable(self):
         for line in self:
             if line.forecast_id.state not in ('open', 'correction'):
-                raise UserError(_('Forecast lines can only be changed while the forecast is open or in correction.'))
+                raise UserError(_(
+                    'Forecast lines can only be changed while the forecast '
+                    'is open or in correction.'
+                ))
 
     @api.model_create_multi
     def create(self, vals_list):
-        is_coordinator = self.env.user.has_group('rsd_sales_forecast.group_sales_forecast_coordinator')
+        is_coordinator = self.env.user.has_group(
+            'rsd_sales_forecast.group_sales_forecast_coordinator'
+        )
+
         for vals in vals_list:
-            forecast = self.env['rsd.sales.forecast'].browse(vals.get('forecast_id'))
+            forecast = self.env['rsd.sales.forecast'].browse(
+                vals.get('forecast_id')
+            ).exists()
+
+            if not forecast:
+                raise ValidationError(_('Please select a valid forecast.'))
+
             if forecast.state not in ('open', 'correction'):
-                raise UserError(_('This forecast is not accepting new lines.'))
-            vals.setdefault('salesperson_id', self.env.user.id)
-            if not is_coordinator and vals.get('minimum_stock'):
-                raise AccessError(_('Only a Sales Coordinator can enter Minimum Stock.'))
+                raise UserError(_(
+                    'This forecast is not accepting new lines.'
+                ))
+
+            if not is_coordinator:
+                # A non-coordinator can only create their own forecast lines.
+                vals['salesperson_id'] = self.env.user.id
+            else:
+                vals.setdefault('salesperson_id', self.env.user.id)
+
         lines = super().create(vals_list)
         lines._check_forecast_editable()
         return lines
 
     def write(self, vals):
-        is_coordinator = self.env.user.has_group('rsd_sales_forecast.group_sales_forecast_coordinator')
-        if 'minimum_stock' in vals and not is_coordinator:
-            raise AccessError(_('Only a Sales Coordinator can update Minimum Stock.'))
+        is_coordinator = self.env.user.has_group(
+            'rsd_sales_forecast.group_sales_forecast_coordinator'
+        )
+
         if 'salesperson_id' in vals and not is_coordinator:
-            raise AccessError(_('Only a Sales Coordinator can reassign a forecast line.'))
+            raise AccessError(_(
+                'Only a Sales Coordinator can reassign a forecast line.'
+            ))
+
         self._check_forecast_editable()
         return super().write(vals)
 
@@ -81,17 +139,27 @@ class SalesForecastLine(models.Model):
         self._check_forecast_editable()
         return super().unlink()
 
-    @api.constrains('rate', 'quantity', 'minimum_stock')
+    @api.constrains('rate', 'quantity')
     def _check_non_negative_values(self):
         for line in self:
-            if line.rate < 0 or line.quantity < 0 or line.minimum_stock < 0:
-                raise ValidationError(_('Rate, Quantity and Minimum Stock cannot be negative.'))
+            if line.rate < 0 or line.quantity < 0:
+                raise ValidationError(_(
+                    'Rate and Quantity cannot be negative.'
+                ))
 
     @api.constrains('packaging_id', 'product_id')
     def _check_packaging_product(self):
         for line in self:
             packaging = line.packaging_id
-            if packaging and packaging.product_id and packaging.product_id != line.product_id:
-                raise ValidationError(_('Selected packing does not belong to the selected product.'))
-            if packaging and not packaging.product_id and packaging.product_tmpl_id != line.product_id.product_tmpl_id:
-                raise ValidationError(_('Selected packing does not belong to the selected product template.'))
+
+            if packaging and packaging.product_id:
+                if packaging.product_id != line.product_id:
+                    raise ValidationError(_(
+                        'Selected packing does not belong to the selected product.'
+                    ))
+
+            elif packaging and packaging.product_tmpl_id:
+                if packaging.product_tmpl_id != line.product_id.product_tmpl_id:
+                    raise ValidationError(_(
+                        'Selected packing does not belong to the selected product template.'
+                    ))
