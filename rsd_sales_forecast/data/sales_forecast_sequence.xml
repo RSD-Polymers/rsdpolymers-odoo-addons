@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="seq_sales_forecast" model="ir.sequence">
+        <field name="name">Sales Forecast</field>
+        <field name="code">rsd.sales.forecast</field>
+        <field name="prefix">SF/%(year)s/</field>
+        <field name="padding">4</field>
+        <field name="company_id" eval="False"/>
+    </record>
+</odoo>

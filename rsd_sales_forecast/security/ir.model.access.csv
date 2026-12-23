@@ -1,0 +1,8 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_sales_forecast_user,sales.forecast user,model_rsd_sales_forecast,rsd_sales_forecast.group_sales_forecast_user,1,0,0,0
+access_sales_forecast_coordinator,sales.forecast coordinator,model_rsd_sales_forecast,rsd_sales_forecast.group_sales_forecast_coordinator,1,1,1,1
+access_sales_forecast_manager,sales.forecast manager,model_rsd_sales_forecast,rsd_sales_forecast.group_sales_forecast_manager,1,0,0,0
+access_sales_forecast_line_user,sales.forecast.line user,model_rsd_sales_forecast_line,rsd_sales_forecast.group_sales_forecast_user,1,1,1,1
+access_sales_forecast_line_coordinator,sales.forecast.line coordinator,model_rsd_sales_forecast_line,rsd_sales_forecast.group_sales_forecast_coordinator,1,1,1,1
+access_sales_forecast_line_manager,sales.forecast.line manager,model_rsd_sales_forecast_line,rsd_sales_forecast.group_sales_forecast_manager,1,1,1,1
+access_sales_forecast_reopen_wizard_admin,access.sales.forecast.reopen.wizard.admin,model_rsd_sales_forecast_reopen_wizard,base.group_system,1,1,1,1

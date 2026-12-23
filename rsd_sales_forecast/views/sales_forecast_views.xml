@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_sales_forecast_list" model="ir.ui.view">
+        <field name="name">rsd.sales.forecast.list</field>
+        <field name="model">rsd.sales.forecast</field>
+        <field name="arch" type="xml">
+            <list string="Monthly Sales Forecasts" decoration-success="state == 'approved'" decoration-info="state == 'submitted'">
+                <field name="name"/>
+                <field name="forecast_month"/>
+                <field name="company_id" groups="base.group_multi_company"/>
+                <field name="total_amount" sum="Total Forecast Amount"/>
+                <field name="state" widget="badge"/>
+                <field name="create_uid" string="Created By"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="view_sales_forecast_form" model="ir.ui.view">
+        <field name="name">rsd.sales.forecast.form</field>
+        <field name="model">rsd.sales.forecast</field>
+        <field name="arch" type="xml">
+            <form string="Monthly Sales Forecast">
+                <header>
+                    <button name="action_open_forecast" type="object" string="Open for Entry" class="btn-primary" invisible="state != 'draft'" groups="rsd_sales_forecast.group_sales_forecast_coordinator,rsd_sales_forecast.group_sales_forecast_manager"/>
+                    <button name="action_close_forecast" type="object" string="Close Entry" invisible="state != 'open'" groups="rsd_sales_forecast.group_sales_forecast_coordinator,rsd_sales_forecast.group_sales_forecast_manager"/>
+                    <button name="action_submit" type="object" string="Submit for Approval" class="btn-primary" invisible="state not in ('open', 'closed', 'correction')" groups="rsd_sales_forecast.group_sales_forecast_coordinator,rsd_sales_forecast.group_sales_forecast_manager"/>
+                    <button name="action_approve" type="object" string="Approve" class="btn-primary" invisible="state != 'submitted'" groups="rsd_sales_forecast.group_sales_forecast_manager"/>
+                    <button name="action_send_back" type="object" string="Send Back" invisible="state != 'submitted'" groups="rsd_sales_forecast.group_sales_forecast_manager"/>
+                    <button name="%(action_sales_forecast_reopen_wizard)d" type="action" string="Reopen" invisible="state != 'approved'" groups="base.group_system"/>
+                    <field name="state" widget="statusbar" statusbar_visible="draft,open,closed,submitted,correction,approved"/>
+                </header>
+                <sheet>
+                    <div class="oe_title"><h1><field name="name" readonly="1"/></h1></div>
+                    <group>
+                        <group>
+                            <field name="forecast_month" readonly="state != 'draft'"/>
+                            <field name="company_id" readonly="state != 'draft'" groups="base.group_multi_company"/>
+                        </group>
+                        <group>
+                            <field name="create_uid" string="Created By" readonly="1"/>
+                            <field name="create_date" string="Created On" readonly="1"/>
+                            <field name="submitted_date" readonly="1" invisible="not submitted_date"/>
+                            <field name="approved_by" readonly="1" invisible="not approved_by"/>
+                            <field name="approval_date" readonly="1" invisible="not approval_date"/>
+                        </group>
+                    </group>
+                    <notebook>
+                        <page string="Forecast Details">
+                            <field name="line_ids" readonly="state not in ('open', 'correction')">
+                                <list editable="bottom">
+                                    <field name="customer_id"/>
+                                    <field name="product_id"/>
+                                    <field name="packaging_id" domain="[('product_id', '=', product_id)]"/>
+                                    <field name="rate"/>
+                                    <field name="quantity"/>
+                                    <field name="amount" readonly="1" sum="Total Amount"/>
+                                    <field name="minimum_stock" readonly="1"/>
+                                    <field name="salesperson_id" readonly="1"/>
+                                    <field name="create_uid" string="Created By" readonly="1" optional="show"/>
+                                </list>
+                            </field>
+                            <group class="oe_subtotal_footer" colspan="2">
+                                <field name="currency_id" invisible="1"/>
+                                <field name="total_amount" readonly="1"/>
+                            </group>
+                        </page>
+                    </notebook>
+                </sheet>
+                <chatter/>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_sales_forecast_line_coordinator_edit" model="ir.ui.view">
+        <field name="name">rsd.sales.forecast.line.coordinator.edit</field>
+        <field name="model">rsd.sales.forecast</field>
+        <field name="inherit_id" ref="view_sales_forecast_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='line_ids']/list/field[@name='minimum_stock']" position="attributes">
+                <attribute name="readonly">0</attribute>
+            </xpath>
+            <xpath expr="//field[@name='line_ids']/list/field[@name='salesperson_id']" position="attributes">
+                <attribute name="readonly">0</attribute>
+            </xpath>
+        </field>
+    </record>
+
+    <record id="action_sales_forecasts" model="ir.actions.act_window">
+        <field name="name">Monthly Forecasts</field>
+        <field name="res_model">rsd.sales.forecast</field>
+        <field name="view_mode">list,form</field>
+    </record>
+</odoo>

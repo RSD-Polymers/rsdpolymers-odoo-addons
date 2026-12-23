@@ -1,0 +1,20 @@
+{
+    'name': 'RSD Sales Forecast',
+    'version': '18.0.1.0.0',
+    'category': 'Sales',
+    'summary': 'Monthly customer and product sales forecasting',
+    'description': 'Monthly sales forecast entry, access control and approval foundation.',
+    'author': 'RSD',
+    'license': 'LGPL-3',
+    'depends': ['base', 'mail', 'product', 'sale_management'],
+    'data': [
+        'security/security.xml',
+        'security/ir.model.access.csv',
+        'data/sales_forecast_sequence.xml',
+        'wizard/sales_forecast_reopen_views.xml',
+        'views/sales_forecast_views.xml',
+        'views/sales_forecast_menu.xml',
+    ],
+    'application': True,
+    'installable': True,
+}

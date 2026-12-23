@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <menuitem id="menu_sales_forecast_root" name="Sales Forecast" sequence="35" groups="rsd_sales_forecast.group_sales_forecast_user,rsd_sales_forecast.group_sales_forecast_coordinator,rsd_sales_forecast.group_sales_forecast_manager"/>
+    <menuitem id="menu_sales_forecast_monthly" name="Monthly Forecasts" parent="menu_sales_forecast_root" action="action_sales_forecasts" sequence="10" groups="rsd_sales_forecast.group_sales_forecast_user,rsd_sales_forecast.group_sales_forecast_coordinator,rsd_sales_forecast.group_sales_forecast_manager"/>
+</odoo>

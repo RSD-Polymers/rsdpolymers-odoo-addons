@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="module_category_sales_forecast" model="ir.module.category">
+        <field name="name">Sales Forecast</field>
+        <field name="sequence">35</field>
+    </record>
+
+    <record id="group_sales_forecast_user" model="res.groups">
+        <field name="name">Sales Forecast User</field>
+        <field name="category_id" ref="module_category_sales_forecast"/>
+    </record>
+    <record id="group_sales_forecast_coordinator" model="res.groups">
+        <field name="name">Sales Forecast Coordinator</field>
+        <field name="category_id" ref="module_category_sales_forecast"/>
+        <field name="implied_ids" eval="[(4, ref('group_sales_forecast_user'))]"/>
+    </record>
+    <record id="group_sales_forecast_manager" model="res.groups">
+        <field name="name">Sales Forecast Manager</field>
+        <field name="category_id" ref="module_category_sales_forecast"/>
+        <field name="implied_ids" eval="[(4, ref('group_sales_forecast_user'))]"/>
+    </record>
+
+    <!-- Forecast headers are visible within the user's allowed companies. -->
+    <record id="rule_sales_forecast_company" model="ir.rule">
+        <field name="name">Sales Forecast: allowed companies</field>
+        <field name="model_id" ref="model_rsd_sales_forecast"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+        <field name="global" eval="True"/>
+    </record>
+
+    <!-- Sales users can access their own lines. -->
+    <record id="rule_sales_forecast_line_own" model="ir.rule">
+        <field name="name">Sales Forecast Lines: own lines</field>
+        <field name="model_id" ref="model_rsd_sales_forecast_line"/>
+        <field name="domain_force">[('salesperson_id', '=', user.id), ('company_id', 'in', company_ids)]</field>
+        <field name="groups" eval="[(4, ref('group_sales_forecast_user'))]"/>
+    </record>
+
+    <!-- Coordinators can access all forecast lines in their allowed companies. -->
+    <record id="rule_sales_forecast_line_coordinator" model="ir.rule">
+        <field name="name">Sales Forecast Lines: coordinator all lines</field>
+        <field name="model_id" ref="model_rsd_sales_forecast_line"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+        <field name="groups" eval="[(4, ref('group_sales_forecast_coordinator'))]"/>
+    </record>
+
+    <!-- Managers can read all lines but can create/edit/delete their own lines. -->
+    <record id="rule_sales_forecast_line_manager_read_all" model="ir.rule">
+        <field name="name">Sales Forecast Lines: manager read all</field>
+        <field name="model_id" ref="model_rsd_sales_forecast_line"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+        <field name="perm_read" eval="True"/>
+        <field name="perm_write" eval="False"/>
+        <field name="perm_create" eval="False"/>
+        <field name="perm_unlink" eval="False"/>
+        <field name="groups" eval="[(4, ref('group_sales_forecast_manager'))]"/>
+    </record>
+</odoo>
