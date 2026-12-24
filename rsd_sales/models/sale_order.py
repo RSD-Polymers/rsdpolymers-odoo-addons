@@ -32,6 +32,13 @@ class SaleOrder(models.Model):
         string="Special Instructions"
     )
 
+    delivery_acknowledgement_ids = fields.One2many(
+        comodel_name='sale.delivery.acknowledgement',
+        inverse_name='sale_order_id',
+        string='Delivery Acknowledgements',
+        copy=False,
+    )
+
     # -------------------------------------------------------------------------
     # SALES ORDER APPROVAL WORKFLOW
     # -------------------------------------------------------------------------
@@ -247,48 +254,21 @@ class SaleOrder(models.Model):
 
         result = super().action_confirm()
 
+        # Ensure every outgoing Delivery Order created by confirmation has a
+        # Store acknowledgement. The stock.picking create hook may run before
+        # sale_id is fully available, so perform this reliable post-confirmation
+        # pass once Odoo has generated the pickings and their move links.
         for order in self:
-            if order.state == 'sale':
-                order._create_delivery_acknowledgement(
-                    event_type="confirmation",
-                    previous_date=False,
-                    revised_date=order.commitment_date,
+            outgoing_pickings = order.picking_ids.filtered(
+                lambda picking: (
+                    picking.picking_type_code == 'outgoing'
+                    and picking.state not in ('done', 'cancel')
                 )
+            )
+            for picking in outgoing_pickings:
+                order._get_or_create_store_acknowledgement(picking)
 
         return result
-
-    def _create_delivery_acknowledgement(
-            self, event_type, previous_date, revised_date
-    ):
-        self.ensure_one()
-
-        if not revised_date:
-            return False
-
-        acknowledgement = self.env[
-            "sale.delivery.acknowledgement"
-        ].create({
-            "sale_order_id": self.id,
-            "event_type": event_type,
-            "previous_date": previous_date,
-            "revised_date": revised_date,
-        })
-
-        acknowledgement.message_post(
-            body=_(
-                "A delivery acknowledgement is required for Sales Order %s."
-            ) % self.name,
-            partner_ids=(
-                    self.env.ref(
-                        "rsd_sales.group_store_delivery_acknowledger"
-                    ).users.partner_id.ids
-                    + self.env.ref(
-                "rsd_sales.group_logistic_delivery_acknowledger"
-            ).users.partner_id.ids
-            ),
-        )
-
-        return acknowledgement
     # =========================================================================
     # INVOICE PREPARATION
     # =========================================================================
@@ -529,29 +509,165 @@ class SaleOrder(models.Model):
             },
         }
 
-    def write(self, vals):
-        old_dates = {}
+    def _get_or_create_store_acknowledgement(self, picking):
+        """Return the acknowledgement for an open outgoing picking.
 
-        if "commitment_date" in vals:
-            for order in self:
-                if order.state == "sale":
-                    old_dates[order.id] = order.commitment_date
+        stock.picking.create() normally creates this record. This helper is
+        also a safety net for older Delivery Orders without an acknowledgement
+        link.
+        """
+        self.ensure_one()
+
+        acknowledgement = picking.store_acknowledgement_id
+
+        if not acknowledgement:
+            acknowledgement = self.env[
+                'sale.delivery.acknowledgement'
+            ].sudo().search([
+                ('picking_id', '=', picking.id),
+            ], limit=1)
+
+        # Reuse an existing unlinked acknowledgement before creating another.
+        if not acknowledgement:
+            orphaned = self.delivery_acknowledgement_ids.filtered(
+                lambda ack: not ack.picking_id
+            ).sorted('id', reverse=True)
+            if orphaned:
+                acknowledgement = orphaned[0]
+
+        if not acknowledgement:
+            initial_date = picking.scheduled_date or self.commitment_date
+            acknowledgement = self.env[
+                'sale.delivery.acknowledgement'
+            ].sudo().create({
+                'sale_order_id': self.id,
+                'picking_id': picking.id,
+                'event_type': 'confirmation',
+                'revised_date': initial_date,
+            })
+
+            self.env[
+                'sale.delivery.acknowledgement.revision'
+            ].sudo().create({
+                'acknowledgement_id': acknowledgement.id,
+                'picking_id': picking.id,
+                'event_type': 'confirmation',
+                'revised_date': initial_date,
+                'status': 'pending',
+            })
+
+            store_group = self.env.ref(
+                'rsd_sales.group_store_delivery_acknowledger',
+                raise_if_not_found=False,
+            )
+            logistic_group = self.env.ref(
+                'rsd_sales.group_logistic_delivery_acknowledger',
+                raise_if_not_found=False,
+            )
+            groups = store_group | logistic_group
+            partner_ids = groups.users.partner_id.ids
+            if partner_ids:
+                acknowledgement.message_post(
+                    body=_(
+                        'A Store and Logistic acknowledgement is required '
+                        'for Delivery Order %s.'
+                    ) % picking.name,
+                    partner_ids=partner_ids,
+                )
+
+        # Keep both sides of the relationship consistent.
+        if not acknowledgement.picking_id:
+            acknowledgement.sudo().write({'picking_id': picking.id})
+
+        if picking.store_acknowledgement_id != acknowledgement:
+            picking.sudo().write({
+                'store_acknowledgement_id': acknowledgement.id,
+            })
+
+        # Activities are linked to this Delivery Order, not the shared
+        # acknowledgement. This helper is idempotent.
+        picking.sudo()._schedule_team_ack_activities()
+        return acknowledgement
+
+    def write(self, vals):
+        # In this database the Sales Order form uses expected_date as the
+        # Expected Date of Receipt. Keep commitment_date as a compatibility
+        # path for forms/integrations that still write that field.
+        date_field = (
+            'expected_date' if 'expected_date' in vals
+            else 'commitment_date' if 'commitment_date' in vals
+            else False
+        )
+        previous_dates = {}
+
+        if date_field:
+            previous_dates = {
+                order.id: order[date_field]
+                for order in self
+                if order.state == 'sale'
+            }
 
         result = super().write(vals)
 
-        if "commitment_date" in vals:
-            for order in self:
-                if order.id not in old_dates:
-                    continue
+        if not date_field:
+            return result
 
-                old_date = old_dates[order.id]
-                new_date = order.commitment_date
+        for order in self:
+            if order.id not in previous_dates:
+                continue
 
-                if old_date != new_date and new_date:
-                    order._create_delivery_acknowledgement(
-                        event_type="date_change",
-                        previous_date=old_date,
-                        revised_date=new_date,
+            previous_date = previous_dates[order.id]
+            revised_date = order[date_field]
+
+            if previous_date == revised_date or not revised_date:
+                continue
+
+            # Do not filter on store_acknowledgement_id. Older Delivery Orders
+            # may not have the link yet; the helper below repairs it.
+            open_pickings = order.picking_ids.filtered(
+                lambda picking: (
+                    picking.picking_type_code == 'outgoing'
+                    and picking.state not in ('done', 'cancel')
+                )
+            )
+
+            if not open_pickings:
+                continue
+
+            # Backorders share their original acknowledgement. Register one
+            # revision per acknowledgement, not once per related picking.
+            acknowledgement_pickings = {}
+
+            for picking in open_pickings:
+                acknowledgement = (
+                    order._get_or_create_store_acknowledgement(picking)
+                )
+                if acknowledgement:
+                    current = acknowledgement_pickings.get(
+                        acknowledgement.id,
+                        (acknowledgement, self.env['stock.picking']),
                     )
+                    acknowledgement_pickings[acknowledgement.id] = (
+                        acknowledgement,
+                        current[1] | picking,
+                    )
+
+            for acknowledgement, related_pickings in (
+                acknowledgement_pickings.values()
+            ):
+                related_pickings.sudo().with_context(
+                    skip_store_ack_revision=True
+                ).write({'scheduled_date': revised_date})
+
+                acknowledgement.sudo()._register_revision(
+                    related_pickings[:1],
+                    'date_change',
+                    previous_date,
+                    revised_date,
+                    note=_(
+                        'Expected Date of Receipt changed on Sales Order %s. '
+                        'Open Delivery Orders / Backorders were updated.'
+                    ) % order.name,
+                )
 
         return result

@@ -39,6 +39,10 @@
             Users responsible for acknowledging Sales Order delivery commitments.
         </field>
     </record>
+    <record id="group_sales_delivery_ack_creator" model="res.groups">
+        <field name="name">Sales Delivery Acknowledgement Creator</field>
+        <field name="category_id" ref="base.module_category_sales_sales"/>
+    </record>
 
 
 </odoo>
