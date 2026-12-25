@@ -109,7 +109,21 @@
             </form>
         </field>
     </record>
-    <record id="action_qa_mo_inspection" model="ir.actions.act_window"><field name="name">MO Inspection</field><field name="res_model">qa.manufacturing.inspection</field><field name="view_mode">list,form</field></record>
+    <!-- Manufacturing Order Inspection -->
+    <record id="action_qa_mo_inspection" model="ir.actions.act_window">
+        <field name="name">MO Inspection</field>
+        <field name="res_model">qa.manufacturing.inspection</field>
+        <field name="view_mode">list,form</field>
+        <field name="domain">[('production_id.is_packing_order', '=', False)]</field>
+    </record>
+
+    <!-- Packing Instruction Inspection -->
+    <record id="action_qa_pi_inspection" model="ir.actions.act_window">
+        <field name="name">PI Inspection</field>
+        <field name="res_model">qa.manufacturing.inspection</field>
+        <field name="view_mode">list,form</field>
+        <field name="domain">[('production_id.is_packing_order', '=', True)]</field>
+    </record>
     <record id="action_qa_planned_deviation" model="ir.actions.act_window"><field name="name">Planned Deviation</field><field name="res_model">qa.deviation</field><field name="view_mode">list,form</field><field name="domain">[('deviation_type','=','planned')]</field><field name="context">{'default_deviation_type':'planned'}</field></record>
     <record id="action_qa_in_process_deviation" model="ir.actions.act_window"><field name="name">In-Process Deviation</field><field name="res_model">qa.deviation</field><field name="view_mode">list,form</field><field name="domain">[('deviation_type','=','in_process')]</field><field name="context">{'default_deviation_type':'in_process'}</field></record>
     <record id="action_qa_post_process_deviation" model="ir.actions.act_window"><field name="name">Post-Process Deviation</field><field name="res_model">qa.deviation</field><field name="view_mode">list,form</field><field name="domain">[('deviation_type','=','post_process')]</field><field name="context">{'default_deviation_type':'post_process'}</field></record>
