@@ -69,6 +69,12 @@ class StockMove(models.Model):
             _('Manufacturing stock moves'),
         )
 
+    def _action_assign(self, force_qty=False):
+        return super(
+            StockMove,
+            self.with_context(_rsd_internal_mrp_assignment=True)
+        )._action_assign(force_qty=force_qty)
+
     @api.model_create_multi
     def create(self, vals_list):
         move_ids = []
@@ -143,6 +149,8 @@ class StockMove(models.Model):
         return res
 
 
+
+
 class StockMoveLine(models.Model):
     _inherit = 'stock.move.line'
 
@@ -189,6 +197,35 @@ class StockMoveLine(models.Model):
         return lines
 
     def write(self, vals):
+        # Allow only Odoo's internal MRP assignment update.
+        # This is not a user modification of manufacturing data.
+        is_mrp_assignment_update = (
+                self.env.context.get('_rsd_internal_mrp_assignment')
+                and bool(vals)
+                and set(vals).issubset({'production_id', 'workorder_id'})
+        )
+
+        if is_mrp_assignment_update:
+            for line in self:
+                move = line.move_id
+
+                if (
+                        'production_id' in vals
+                        and (move.raw_material_production_id.id or False) != vals['production_id']
+                ):
+                    is_mrp_assignment_update = False
+                    break
+
+                if (
+                        'workorder_id' in vals
+                        and (move.workorder_id.id or False) != vals['workorder_id']
+                ):
+                    is_mrp_assignment_update = False
+                    break
+
+        if is_mrp_assignment_update:
+            return super().write(vals)
+
         correction_requests = self._check_output_form_lock() or {}
         if vals.get('move_id'):
             move = self.env['stock.move'].browse(vals['move_id'])
